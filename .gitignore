@@ -23,8 +23,8 @@ profile.cov
 # vendor/
 
 # Go workspace file
-go.work
-go.work.sum
+/backend/go.work
+/backend/go.work.sum
 
 # env file
 .env
@@ -32,3 +32,23 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+
+# Nix
+result
+result-*
+
+# Frontend
+node_modules/
+.svelte-kit/
+frontend/build/
+backend/web/dist/
+
+# Editor
+.idea/
+
+# Dev database
+.dev/
+
+# Vendored Go modules are committed verbatim
+!/backend/vendor/**
