@@ -9,7 +9,6 @@
       systems = [
         "x86_64-linux"
         "aarch64-linux"
-        "x86_64-darwin"
         "aarch64-darwin"
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
@@ -95,11 +94,36 @@
             passthru = { inherit frontend nodeModules; };
             meta.mainProgram = "ave";
           };
+
+          docker = pkgs.dockerTools.buildLayeredImage {
+            name = "ghcr.io/cottand/ave";
+            tag = version;
+            contents = [ pkgs.cacert ];
+            fakeRootCommands = ''
+              mkdir -p data tmp
+              chmod 1777 tmp
+              chown 1000:1000 data
+            '';
+            config = {
+              Entrypoint = [ (lib.getExe ave) ];
+              Cmd = [ "serve" ];
+              User = "1000:1000";
+              WorkingDir = "/data";
+              Env = [
+                "AVE_LISTEN_HOST=0.0.0.0"
+                "AVE_DATABASE_PATH=/data/ave.db"
+              ];
+              ExposedPorts."5955/tcp" = { };
+              Volumes."/data" = { };
+              Labels."org.opencontainers.image.source" = "https://github.com/cottand/ave";
+            };
+          };
         in
         {
           inherit ave frontend;
           default = ave;
         }
+        // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux { inherit docker; }
       );
 
       devShells = forAllSystems (pkgs: {
@@ -115,6 +139,6 @@
         };
       });
 
-      formatter = forAllSystems (pkgs: pkgs.nixfmt-rfc-style);
+      formatter = forAllSystems (pkgs: pkgs.nixfmt);
     };
 }

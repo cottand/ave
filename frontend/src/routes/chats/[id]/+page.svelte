@@ -1,41 +1,15 @@
 <script lang="ts">
-	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 	import MessageCircleDashedIcon from '@lucide/svelte/icons/message-circle-dashed';
-	import { invalidateAll } from '$app/navigation';
-	import { postJSON, type Message as ChatMessage } from '#lib/api.ts';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
-	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as Message from '#lib/components/ui/message/index.js';
 	import * as MessageScroller from '#lib/components/ui/message-scroller/index.js';
+	import Composer from './composer.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	let text = $state('');
-	let sending = $state(false);
-	let sendError = $state('');
-	let form = $state<HTMLFormElement | null>(null);
-
-	const canSend = $derived(text.trim().length > 0 && !sending);
 	const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
-
-	async function onSubmit(event: SubmitEvent) {
-		event.preventDefault();
-		if (!canSend) return;
-
-		sending = true;
-		sendError = '';
-		try {
-			await postJSON<ChatMessage>(`/api/chats/${data.chatId}/messages`, { text: text.trim() });
-			text = '';
-			await invalidateAll();
-		} catch (e) {
-			sendError = e instanceof Error ? e.message : String(e);
-		} finally {
-			sending = false;
-		}
-	}
 </script>
 
 <!--
@@ -62,7 +36,7 @@
 			{:else}
 				<MessageScroller.Root>
 					<MessageScroller.Viewport>
-						<MessageScroller.Content aria-busy={sending} class="gap-6 px-8 py-0">
+						<MessageScroller.Content class="gap-6 px-8 py-0">
 							{#each data.messages as message (message.id)}
 								<MessageScroller.Item messageId={message.id}>
 									{#if message.kind === 'user'}
@@ -102,39 +76,7 @@
 			{/if}
 		</div>
 		<div class="px-8 pb-8">
-			<form bind:this={form} onsubmit={onSubmit} class="w-full">
-				{#if sendError}
-					<p class="text-destructive mb-2 text-sm">{sendError}</p>
-				{/if}
-				<InputGroup.Root>
-					<InputGroup.Textarea
-						bind:value={text}
-						placeholder="Write a message…"
-						aria-label="Message"
-						class="min-h-14"
-						maxlength={10000}
-						disabled={sending}
-						onkeydown={(event) => {
-							if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-								event.preventDefault();
-								form?.requestSubmit();
-							}
-						}}
-					/>
-					<InputGroup.Addon align="block-end" class="pt-1">
-						<InputGroup.Button
-							type="submit"
-							variant="default"
-							size="icon-sm"
-							disabled={!canSend}
-							class="ml-auto"
-						>
-							<ArrowUpIcon />
-							<span class="sr-only">Send</span>
-						</InputGroup.Button>
-					</InputGroup.Addon>
-				</InputGroup.Root>
-			</form>
+			<Composer chatId={data.chatId} />
 		</div>
 	</div>
 </MessageScroller.Provider>
