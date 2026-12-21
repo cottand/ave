@@ -46,7 +46,7 @@
             '';
             outputHashMode = "recursive";
             outputHashAlgo = "sha256";
-            outputHash = "sha256-FuFhb28JlZLVJU9+liE+lQWs3DwfE0VilBaQaDlIehw=";
+            outputHash = "sha256-NidQHxm76XIYSSHuBc7IzouKMPtmAK6iFYmejgTjP4k=";
           };
 
           frontend = pkgs.stdenvNoCC.mkDerivation {

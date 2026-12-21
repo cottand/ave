@@ -1,32 +1,33 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
+	import MessageCircleDashedIcon from '@lucide/svelte/icons/message-circle-dashed';
 	import { invalidateAll } from '$app/navigation';
-	import { postJSON, type Message } from '#lib/api.ts';
+	import { postJSON, type Message as ChatMessage } from '#lib/api.ts';
+	import * as Bubble from '#lib/components/ui/bubble/index.js';
+	import * as Empty from '#lib/components/ui/empty/index.js';
+	import * as InputGroup from '#lib/components/ui/input-group/index.js';
+	import * as Message from '#lib/components/ui/message/index.js';
+	import * as MessageScroller from '#lib/components/ui/message-scroller/index.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	let log: HTMLElement;
-
-	const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
-
 	let text = $state('');
 	let sending = $state(false);
 	let sendError = $state('');
+	let form = $state<HTMLFormElement | null>(null);
 
-	$effect(() => {
-		data.messages;
-		tick().then(() => log.scrollTo({ top: log.scrollHeight }));
-	});
+	const canSend = $derived(text.trim().length > 0 && !sending);
+	const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
 
-	async function send(event: SubmitEvent) {
+	async function onSubmit(event: SubmitEvent) {
 		event.preventDefault();
-		if (!text.trim() || sending) return;
+		if (!canSend) return;
 
 		sending = true;
 		sendError = '';
 		try {
-			await postJSON<Message>(`/api/chats/${data.chatId}/messages`, { text });
+			await postJSON<ChatMessage>(`/api/chats/${data.chatId}/messages`, { text: text.trim() });
 			text = '';
 			await invalidateAll();
 		} catch (e) {
@@ -35,147 +36,105 @@
 			sending = false;
 		}
 	}
-
-	function onKeydown(event: KeyboardEvent) {
-		if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
-			event.preventDefault();
-			(event.currentTarget as HTMLTextAreaElement).form?.requestSubmit();
-		}
-	}
 </script>
 
-<main>
-	<header>{data.chatId}</header>
-
-	<ol bind:this={log}>
-		{#each data.messages as message (message.id)}
-			<li class={message.kind}>
-				<div class="meta">
-					<span class="author">{message.author.name}</span>
-					<time datetime={message.timestamp}>{time.format(new Date(message.timestamp))}</time>
-				</div>
-				<p>{message.text}</p>
-			</li>
-		{:else}
-			<li class="empty">No messages yet</li>
-		{/each}
-	</ol>
-
-	<form onsubmit={send}>
-		{#if sendError}
-			<p class="error">{sendError}</p>
-		{/if}
-		<textarea
-			bind:value={text}
-			onkeydown={onKeydown}
-			placeholder="Write a message…"
-			aria-label="Message"
-			rows="2"
-			maxlength="10000"
-			disabled={sending}
-		></textarea>
-		<button type="submit" disabled={sending || !text.trim()}>Send</button>
-	</form>
-</main>
-
-<style>
-	main {
-		display: flex;
-		flex-direction: column;
-		height: 100dvh;
-		max-width: 48rem;
-		margin: 0 auto;
-		font-family: system-ui, sans-serif;
-	}
-
-	header {
-		padding: 0.75rem 1rem;
-		border-bottom: 1px solid #ddd;
-		font-family: ui-monospace, monospace;
-		font-size: 0.85rem;
-		color: #666;
-	}
-
-	ol {
-		flex: 1;
-		overflow-y: auto;
-		list-style: none;
-		margin: 0;
-		padding: 1rem;
-		display: flex;
-		flex-direction: column;
-		gap: 0.75rem;
-	}
-
-	li {
-		max-width: 80%;
-		padding: 0.5rem 0.75rem;
-		border-radius: 0.75rem;
-		background: #f1f1f4;
-	}
-
-	li.user {
-		align-self: flex-end;
-		background: #dbeafe;
-	}
-
-	li.empty {
-		align-self: center;
-		background: none;
-		color: #888;
-	}
-
-	.meta {
-		display: flex;
-		gap: 0.5rem;
-		font-size: 0.75rem;
-		color: #666;
-	}
-
-	.author {
-		font-weight: 600;
-	}
-
-	li p {
-		margin: 0.25rem 0 0;
-		white-space: pre-wrap;
-	}
-
-	form {
-		display: grid;
-		grid-template-columns: 1fr auto;
-		gap: 0.5rem;
-		padding: 0.75rem 1rem;
-		border-top: 1px solid #ddd;
-	}
-
-	textarea {
-		resize: none;
-		padding: 0.5rem 0.75rem;
-		border: 1px solid #ccc;
-		border-radius: 0.5rem;
-		font: inherit;
-	}
-
-	button {
-		padding: 0 1.25rem;
-		border: none;
-		border-radius: 0.5rem;
-		background: #2563eb;
-		color: white;
-		font: inherit;
-		cursor: pointer;
-	}
-
-	button:disabled {
-		opacity: 0.5;
-		cursor: default;
-	}
-
-	.error {
-		grid-column: 1 / -1;
-		margin: 0;
-		color: #b91c1c;
-		font-size: 0.85rem;
-	}
-</style>
+<!--
+	Rows are not scroll anchors: anchoring parks a new turn near the top to leave room for a
+	streamed reply, which this chat does not have. The view follows the live edge instead.
+-->
+<MessageScroller.Provider autoScroll defaultScrollPosition="end">
+	<div class="mx-auto flex h-dvh w-full max-w-3xl flex-col gap-4">
+		<div class="flex flex-col gap-1 px-8 pt-8">
+			<div class="font-medium">Chat</div>
+			<div class="text-muted-foreground font-mono text-xs">{data.chatId}</div>
+		</div>
+		<div class="min-h-0 flex-1">
+			{#if data.messages.length === 0}
+				<Empty.Root class="h-full">
+					<Empty.Header>
+						<Empty.Media variant="icon">
+							<MessageCircleDashedIcon />
+						</Empty.Media>
+						<Empty.Title>No messages yet</Empty.Title>
+						<Empty.Description>Write something below to start the conversation.</Empty.Description>
+					</Empty.Header>
+				</Empty.Root>
+			{:else}
+				<MessageScroller.Root>
+					<MessageScroller.Viewport>
+						<MessageScroller.Content aria-busy={sending} class="gap-6 px-8 py-0">
+							{#each data.messages as message (message.id)}
+								<MessageScroller.Item messageId={message.id}>
+									{#if message.kind === 'user'}
+										<Message.Root align="end">
+											<Message.Content>
+												<Bubble.Root align="end" variant="muted">
+													<Bubble.Content class="whitespace-pre-wrap">{message.text}</Bubble.Content>
+												</Bubble.Root>
+												<Message.Footer>
+													<time datetime={message.timestamp}>
+														{time.format(new Date(message.timestamp))}
+													</time>
+												</Message.Footer>
+											</Message.Content>
+										</Message.Root>
+									{:else}
+										<Message.Root>
+											<Message.Content class="gap-3">
+												<Message.Header>{message.author.name}</Message.Header>
+												<Bubble.Root variant="ghost">
+													<Bubble.Content class="whitespace-pre-wrap">{message.text}</Bubble.Content>
+												</Bubble.Root>
+												<Message.Footer>
+													<time datetime={message.timestamp}>
+														{time.format(new Date(message.timestamp))}
+													</time>
+												</Message.Footer>
+											</Message.Content>
+										</Message.Root>
+									{/if}
+								</MessageScroller.Item>
+							{/each}
+						</MessageScroller.Content>
+					</MessageScroller.Viewport>
+					<MessageScroller.Button />
+				</MessageScroller.Root>
+			{/if}
+		</div>
+		<div class="px-8 pb-8">
+			<form bind:this={form} onsubmit={onSubmit} class="w-full">
+				{#if sendError}
+					<p class="text-destructive mb-2 text-sm">{sendError}</p>
+				{/if}
+				<InputGroup.Root>
+					<InputGroup.Textarea
+						bind:value={text}
+						placeholder="Write a message…"
+						aria-label="Message"
+						class="min-h-14"
+						maxlength={10000}
+						disabled={sending}
+						onkeydown={(event) => {
+							if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+								event.preventDefault();
+								form?.requestSubmit();
+							}
+						}}
+					/>
+					<InputGroup.Addon align="block-end" class="pt-1">
+						<InputGroup.Button
+							type="submit"
+							variant="default"
+							size="icon-sm"
+							disabled={!canSend}
+							class="ml-auto"
+						>
+							<ArrowUpIcon />
+							<span class="sr-only">Send</span>
+						</InputGroup.Button>
+					</InputGroup.Addon>
+				</InputGroup.Root>
+			</form>
+		</div>
+	</div>
+</MessageScroller.Provider>
