@@ -6,6 +6,13 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 trap 'trap - EXIT INT TERM; kill 0' EXIT INT TERM
 
 export AVE_DATABASE_PATH="$root/.dev/ave.db"
+if [[ -z "${AVE_AGENT_KIND:-}" ]]; then
+	if [[ -n "${ANTHROPIC_API_KEY:-}${AVE_AGENT_CLAUDE_API_KEY:-}" ]]; then
+		export AVE_AGENT_KIND=claude
+	else
+		export AVE_AGENT_KIND=fake
+	fi
+fi
 
 (cd "$root/backend" && go run . serve --dev) &
 backend=$!

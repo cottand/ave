@@ -11,18 +11,24 @@ import (
 
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/store"
+	"github.com/cottand/ave/internal/turns"
 	"github.com/cottand/ave/web"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
-const maxMessageLen = 10_000
+const (
+	maxMessageLen = 10_000
+	sseHeartbeat  = 25 * time.Second
+)
 
 type Options struct {
 	Dev   bool
 	Store *store.Store
 	// User authors every message sent through the API until there are accounts.
-	User domain.User
+	User  domain.User
+	Turns *turns.Runner
+	Hub   *turns.Hub
 }
 
 func New(opts Options) *gin.Engine {
@@ -33,7 +39,7 @@ func New(opts Options) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 
-	h := &handlers{store: opts.Store, user: opts.User}
+	h := &handlers{store: opts.Store, user: opts.User, turns: opts.Turns, hub: opts.Hub}
 
 	api := r.Group("/api")
 	api.GET("/health", func(c *gin.Context) {
@@ -42,6 +48,9 @@ func New(opts Options) *gin.Engine {
 	api.GET("/chats", h.listChats)
 	api.GET("/chats/:id/messages", h.chatMessages)
 	api.POST("/chats/:id/messages", h.sendMessage)
+	api.GET("/chats/:id/turns", h.activeTurns)
+	api.POST("/chats/:id/turns/:turnId/retry", h.retryTurn)
+	api.GET("/chats/:id/events", h.events)
 
 	if assets := web.FS(); assets != nil {
 		r.NoRoute(spaHandler(assets))
@@ -53,6 +62,8 @@ func New(opts Options) *gin.Engine {
 type handlers struct {
 	store *store.Store
 	user  domain.User
+	turns *turns.Runner
+	hub   *turns.Hub
 }
 
 type chatJSON struct {
@@ -66,11 +77,19 @@ type authorJSON struct {
 }
 
 type messageJSON struct {
-	ID        string     `json:"id"`
-	Kind      string     `json:"kind"`
-	Timestamp time.Time  `json:"timestamp"`
-	Text      string     `json:"text"`
-	Author    authorJSON `json:"author"`
+	ID        string            `json:"id"`
+	Kind      string            `json:"kind"`
+	Timestamp time.Time         `json:"timestamp"`
+	Text      string            `json:"text"`
+	Author    authorJSON        `json:"author"`
+	Citations []domain.Citation `json:"citations"`
+}
+
+type turnJSON struct {
+	ID        string            `json:"id"`
+	Status    domain.TurnStatus `json:"status"`
+	Error     string            `json:"error,omitempty"`
+	CreatedAt time.Time         `json:"createdAt"`
 }
 
 func (h *handlers) listChats(c *gin.Context) {
@@ -133,7 +152,74 @@ func (h *handlers) sendMessage(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
+	h.hub.Publish(chatID)
+	h.turns.Kick(chatID)
 	c.JSON(http.StatusCreated, toMessageJSON(msg))
+}
+
+func (h *handlers) activeTurns(c *gin.Context) {
+	chatID := c.Param("id")
+	if !h.chatExists(c, chatID) {
+		return
+	}
+
+	ts, err := h.store.ActiveTurns(c, chatID)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	out := make([]turnJSON, len(ts))
+	for i, t := range ts {
+		out[i] = turnJSON{ID: t.ID, Status: t.Status, Error: t.Error, CreatedAt: t.CreatedAt}
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (h *handlers) retryTurn(c *gin.Context) {
+	chatID := c.Param("id")
+	err := h.store.RetryTurn(c, chatID, c.Param("turnId"))
+	switch {
+	case errors.Is(err, store.ErrTurnNotRetryable):
+		c.JSON(http.StatusConflict, gin.H{"error": "turn cannot be retried"})
+		return
+	case err != nil:
+		internalError(c, err)
+		return
+	}
+	h.hub.Publish(chatID)
+	h.turns.Kick(chatID)
+	c.Status(http.StatusAccepted)
+}
+
+// events streams a "changed" event whenever the chat's messages or turns change.
+func (h *handlers) events(c *gin.Context) {
+	chatID := c.Param("id")
+	if !h.chatExists(c, chatID) {
+		return
+	}
+
+	changes, unsubscribe := h.hub.Subscribe(chatID)
+	defer unsubscribe()
+	heartbeat := time.NewTicker(sseHeartbeat)
+	defer heartbeat.Stop()
+
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("X-Accel-Buffering", "no")
+	c.Status(http.StatusOK)
+	c.Writer.Flush()
+
+	for {
+		select {
+		case <-c.Request.Context().Done():
+			return
+		case <-changes:
+			c.SSEvent("changed", "")
+		case <-heartbeat.C:
+			_, _ = c.Writer.WriteString(": ping\n\n")
+		}
+		c.Writer.Flush()
+	}
 }
 
 // chatExists writes an error response and returns false if the chat cannot be found.
@@ -151,7 +237,10 @@ func (h *handlers) chatExists(c *gin.Context, chatID string) bool {
 }
 
 func toMessageJSON(m store.Message) messageJSON {
-	out := messageJSON{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text}
+	out := messageJSON{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, Citations: m.Citations}
+	if out.Citations == nil {
+		out.Citations = []domain.Citation{}
+	}
 	if m.User != nil {
 		out.Kind = "user"
 		out.Author = authorJSON{ID: m.User.ID, Name: m.User.Name}

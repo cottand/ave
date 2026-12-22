@@ -1,16 +1,82 @@
 <script lang="ts">
+	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
+	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
+	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import MessageCircleDashedIcon from '@lucide/svelte/icons/message-circle-dashed';
+	import { invalidate } from '$app/navigation';
+	import { post, type Citation, type Turn } from '#lib/api.ts';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Message from '#lib/components/ui/message/index.js';
 	import * as MessageScroller from '#lib/components/ui/message-scroller/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import * as Trace from '#lib/components/ui/trace/index.js';
 	import Composer from './composer.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
 	const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
+
+	let retrying = $state<string | null>(null);
+
+	const chatId = $derived(data.chatId);
+
+	$effect(() => {
+		const events = new EventSource(`/api/chats/${chatId}/events`);
+		events.addEventListener('changed', () => invalidate('app:chat'));
+		// Catch up on anything missed while the stream was reconnecting.
+		events.addEventListener('open', () => invalidate('app:chat'));
+		return () => events.close();
+	});
+
+	async function retry(turn: Turn) {
+		retrying = turn.id;
+		try {
+			await post(`/api/chats/${chatId}/turns/${turn.id}/retry`);
+		} finally {
+			retrying = null;
+			await invalidate('app:chat');
+		}
+	}
+
+	function sourceLabel(citation: Citation) {
+		return citation.title || new URL(citation.url).hostname;
+	}
 </script>
+
+{#snippet sources(citations: Citation[])}
+	<Trace.Root>
+		<Trace.Collapsible>
+			<Trace.CollapsibleTrigger>
+				<Trace.Line>
+					<Trace.Icon>
+						<GlobeIcon />
+					</Trace.Icon>
+					<Trace.Title>Used {citations.length} {citations.length === 1 ? 'source' : 'sources'}</Trace.Title>
+				</Trace.Line>
+			</Trace.CollapsibleTrigger>
+			<Trace.CollapsibleContent>
+				<Trace.Root>
+					{#each citations as citation (citation.url)}
+						<a href={citation.url} target="_blank" rel="noreferrer" title={citation.citedText}>
+							<Trace.Line>
+								<Trace.Title>
+									{sourceLabel(citation)}
+									<span class="sr-only"> (opens in a new tab)</span>
+								</Trace.Title>
+								<Trace.Icon>
+									<ArrowUpRightIcon />
+								</Trace.Icon>
+							</Trace.Line>
+						</a>
+					{/each}
+				</Trace.Root>
+			</Trace.CollapsibleContent>
+		</Trace.Collapsible>
+	</Trace.Root>
+{/snippet}
 
 <!--
 	Rows are not scroll anchors: anchoring parks a new turn near the top to leave room for a
@@ -59,6 +125,9 @@
 												<Bubble.Root variant="ghost">
 													<Bubble.Content class="whitespace-pre-wrap">{message.text}</Bubble.Content>
 												</Bubble.Root>
+												{#if message.citations.length > 0}
+													{@render sources(message.citations)}
+												{/if}
 												<Message.Footer>
 													<time datetime={message.timestamp}>
 														{time.format(new Date(message.timestamp))}
@@ -67,6 +136,42 @@
 											</Message.Content>
 										</Message.Root>
 									{/if}
+								</MessageScroller.Item>
+							{/each}
+							{#each data.turns as turn (turn.id)}
+								<MessageScroller.Item messageId={turn.id}>
+									<Message.Root>
+										<Message.Content>
+											{#if turn.status === 'failed'}
+												<Trace.Root>
+													<Trace.Line status="error">
+														<Trace.Icon>
+															<CircleAlertIcon />
+														</Trace.Icon>
+														<Trace.Title>Reply failed: {turn.error}</Trace.Title>
+													</Trace.Line>
+												</Trace.Root>
+												<Button
+													variant="outline"
+													size="sm"
+													class="self-start"
+													disabled={retrying === turn.id}
+													onclick={() => retry(turn)}
+												>
+													Retry
+												</Button>
+											{:else}
+												<Trace.Root>
+													<Trace.Line status="running">
+														<Trace.Icon>
+															<Spinner />
+														</Trace.Icon>
+														<Trace.Title>Thinking…</Trace.Title>
+													</Trace.Line>
+												</Trace.Root>
+											{/if}
+										</Message.Content>
+									</Message.Root>
 								</MessageScroller.Item>
 							{/each}
 						</MessageScroller.Content>

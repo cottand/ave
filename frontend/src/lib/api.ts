@@ -9,6 +9,20 @@ export type Message = {
 	timestamp: string;
 	text: string;
 	author: { id: string; name: string };
+	citations: Citation[];
+};
+
+export type Citation = {
+	url: string;
+	title: string;
+	citedText: string;
+};
+
+export type Turn = {
+	id: string;
+	status: 'pending' | 'running' | 'failed';
+	error?: string;
+	createdAt: string;
 };
 
 export async function getJSON<T>(fetch: typeof globalThis.fetch, url: string): Promise<T> {
@@ -20,14 +34,19 @@ export async function getJSON<T>(fetch: typeof globalThis.fetch, url: string): P
 }
 
 export async function postJSON<T>(url: string, body: unknown): Promise<T> {
+	const res = await post(url, body);
+	return res.json();
+}
+
+export async function post(url: string, body?: unknown): Promise<Response> {
 	const res = await fetch(url, {
 		method: 'POST',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(body)
+		headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+		body: body === undefined ? undefined : JSON.stringify(body)
 	});
 	if (!res.ok) {
 		const { error } = await res.json().catch(() => ({ error: res.statusText }));
 		throw new Error(error);
 	}
-	return res.json();
+	return res;
 }

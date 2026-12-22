@@ -5,14 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/cottand/ave/internal/agent"
+	"github.com/cottand/ave/internal/agent/claude"
+	"github.com/cottand/ave/internal/agent/claudecli"
+	"github.com/cottand/ave/internal/agent/fake"
 	"github.com/cottand/ave/internal/config"
 	"github.com/cottand/ave/internal/server"
 	"github.com/cottand/ave/internal/store"
+	"github.com/cottand/ave/internal/turns"
 	"github.com/spf13/cobra"
 )
 
@@ -49,9 +55,36 @@ var serveCmd = &cobra.Command{
 		}
 		slog.Info("database ready", "path", cfg.Database.Path, "chat", chat.ID, "user", user.ID)
 
+		ag, err := newAgent(cfg.Agent)
+		if err != nil {
+			return err
+		}
+		info := ag.Info()
+		bot, err := st.EnsureBot(ctx, info.BotName)
+		if err != nil {
+			return fmt.Errorf("creating bot: %w", err)
+		}
+		slog.Info("agent ready", "kind", info.Kind, "model", info.Model, "bot", bot.ID)
+
+		hub := turns.NewHub()
+		runner := turns.New(turns.Options{
+			Store:   st,
+			Agent:   ag,
+			Bot:     bot,
+			Hub:     hub,
+			System:  cfg.Agent.SystemPrompt,
+			Timeout: cfg.Agent.Timeout,
+		})
+		if err := runner.Start(ctx); err != nil {
+			return fmt.Errorf("starting turn runner: %w", err)
+		}
+		defer runner.Wait()
+
 		srv := &http.Server{
 			Addr:    cfg.Listen.Addr(),
-			Handler: server.New(server.Options{Dev: dev, Store: st, User: user}),
+			Handler: server.New(server.Options{Dev: dev, Store: st, User: user, Turns: runner, Hub: hub}),
+			// Request contexts end on shutdown so long-lived event streams close.
+			BaseContext: func(net.Listener) context.Context { return ctx },
 		}
 
 		errCh := make(chan error, 1)
@@ -73,6 +106,19 @@ var serveCmd = &cobra.Command{
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)
 	},
+}
+
+func newAgent(cfg config.Agent) (agent.Agent, error) {
+	switch cfg.Kind {
+	case "claude":
+		return claude.New(cfg.Claude), nil
+	case "claude-cli":
+		return claudecli.New(cfg.ClaudeCLI), nil
+	case "fake":
+		return fake.New(), nil
+	default:
+		return nil, fmt.Errorf("unknown agent.kind %q (want claude, claude-cli or fake)", cfg.Kind)
+	}
 }
 
 func init() {
