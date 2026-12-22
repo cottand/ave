@@ -20,9 +20,14 @@
   `turn`. IDs are set in GORM `BeforeCreate` hooks.
 - **Agents** (`internal/agent`): bot replies come from an `agent.Agent` adapter (`Reply(ctx, Request, emit) (Result,
   error)`). Adapters are stateless: each call gets the full plain-text transcript. All boundary types are plain JSON data,
-  so adapters could later run out of process (e.g. as Wasm plugins). `agent.kind` selects `claude` (Claude Messages API with
-  its server-side web search, `internal/agent/claude`) or `fake` (echo, `internal/agent/fake`). `dev.sh` picks `fake` when no
-  API key is set. Web search is a Claude-internal detail for now; portable, self-owned tools come later.
+  so adapters could later run out of process (e.g. as Wasm plugins). `agent.kind` selects one of:
+  - `claude`: Claude Messages API with an API key and its server-side web search (`internal/agent/claude`).
+  - `claude-cli`: runs the official `claude -p` on a Claude subscription, using `claude auth login` or a
+    `claude setup-token` token in `agent.claude_cli.oauth_token` (`internal/agent/claudecli`). It runs in an empty temp
+    dir with only WebSearch allowed, and API keys are removed from its environment.
+  - `fake`: echo (`internal/agent/fake`).
+
+  `dev.sh` picks `claude` when an API key is set and `fake` otherwise; set `AVE_AGENT_KIND=claude-cli` for the subscription. Web search is a Claude-internal detail for now; portable, self-owned tools come later.
 - **Turns** (`internal/turns`): a turn is one agent run. It claims every unanswered user message in the chat, so messages
   sent while a turn runs are batched into the next one. One worker per chat runs turns in order. A turn records
   status/error, agent and model, token usage and the adapter's raw output (stored for future faithful replay). Failed turns
