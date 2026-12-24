@@ -131,6 +131,12 @@
                 "AVE_AGENT_CLAUDE_CLI_COMMAND=${lib.getExe claude-code}"
                 "HOME=/data/home"
                 "USER=ave"
+                # Keep the claude CLI from sending telemetry, error reports or
+                # update checks, including when run by hand (e.g. to log in).
+                "DISABLE_TELEMETRY=1"
+                "DISABLE_ERROR_REPORTING=1"
+                "DISABLE_AUTOUPDATER=1"
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
               ];
               ExposedPorts."5955/tcp" = { };
               Volumes."/data" = { };
