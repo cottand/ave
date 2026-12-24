@@ -69,6 +69,10 @@
             bun
             nodejs
           ];
+          # Don't let Go settings from the outer shell override the Nix toolchain.
+          shellHook = ''
+            unset GOROOT GOBIN
+          '';
         };
       });
 
