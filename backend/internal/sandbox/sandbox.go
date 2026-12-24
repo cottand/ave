@@ -5,6 +5,7 @@ package sandbox
 import (
 	"context"
 	"fmt"
+	"io"
 	"path"
 	"strings"
 	"sync"
@@ -34,6 +35,27 @@ type ExecResult struct {
 	Output   string
 	ExitCode int
 	TimedOut bool
+}
+
+// Streamer is an Environment that can run a long-lived command whose stdin and
+// stdout carry raw bytes, e.g. to tunnel a connection into the machine.
+// Closing the stream kills the command.
+type Streamer interface {
+	Stream(ctx context.Context, command string) (io.ReadWriteCloser, error)
+}
+
+// Stream joins a command's stdout (reads) and stdin (writes).
+type Stream struct {
+	io.Reader
+	io.WriteCloser
+	// Stop ends the command after stdin is closed.
+	Stop func()
+}
+
+func (s *Stream) Close() error {
+	err := s.WriteCloser.Close()
+	s.Stop()
+	return err
 }
 
 type Provider interface {

@@ -77,8 +77,10 @@ type BotMessage struct {
 
 // Step is a tool call the bot made while writing a message.
 type Step struct {
-	Tool  string `json:"tool"`
-	Label string `json:"label"`
+	// CallID identifies the tool call within its turn.
+	CallID string `json:"callId,omitempty"`
+	Tool   string `json:"tool"`
+	Label  string `json:"label"`
 	// Approval is who allowed the call (mode, rule, classifier, user), or
 	// "denied"; ApprovalReason says why.
 	Approval       string `json:"approval,omitempty"`

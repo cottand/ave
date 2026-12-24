@@ -44,6 +44,37 @@
 		}
 	}
 
+	function browserQuestion(a: Record<string, string>) {
+		switch (a.action) {
+			case 'open':
+				return `Open ${a.url} in the browser?`;
+			case 'click':
+				return `Click ${a.ref} in the browser?`;
+			case 'click_xy':
+				return `Click at ${a.x},${a.y} in the browser?`;
+			case 'fill':
+				return `Fill ${a.ref} in the browser?`;
+			case 'type':
+				return `Type into ${a.ref} in the browser?`;
+			case 'select':
+				return `Pick “${a.text}” in ${a.ref}?`;
+			case 'press':
+				return `Press ${a.key} in the browser?`;
+			case 'eval':
+				return 'Run JavaScript in the browser?';
+			case 'scroll':
+				return 'Scroll the page?';
+			case 'back':
+				return 'Go back in the browser?';
+			case 'reload':
+				return 'Reload the page?';
+			case 'close':
+				return 'Close the browser?';
+			default:
+				return `Use the browser (${a.action})?`;
+		}
+	}
+
 	function lines(s: string | undefined) {
 		return (s ?? '').replace(/\n$/, '').split('\n');
 	}
@@ -58,6 +89,8 @@
 			Write <code class="font-mono text-xs">{args.path}</code>?
 		{:else if approval.tool === 'edit_file'}
 			Edit <code class="font-mono text-xs">{args.path}</code>?
+		{:else if approval.tool === 'browser'}
+			<span class="min-w-0 break-all">{browserQuestion(args)}</span>
 		{:else}
 			Use <code class="font-mono text-xs">{approval.tool}</code>?
 		{/if}
@@ -78,6 +111,12 @@
 				{/each}
 			</CodeBlock.Content>
 		</CodeBlock.Root>
+	{:else if approval.tool === 'browser'}
+		{#if args.action === 'eval'}
+			<MarkdownCode code={args.expression ?? ''} language="javascript" />
+		{:else if args.action === 'fill' || args.action === 'type'}
+			<MarkdownCode code={args.text ?? ''} language="text" />
+		{/if}
 	{:else}
 		<MarkdownCode code={approval.arguments} language="json" />
 	{/if}

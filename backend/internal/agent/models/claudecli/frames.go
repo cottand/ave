@@ -36,7 +36,15 @@ type block struct {
 	Name      string          `json:"name,omitempty"`
 	Input     json.RawMessage `json:"input,omitempty"`
 	ToolUseID string          `json:"tool_use_id,omitempty"`
-	Content   string          `json:"content,omitempty"`
+	// Content is a tool result's text, or its blocks when it has images.
+	Content any          `json:"content,omitempty"`
+	Source  *imageSource `json:"source,omitempty"`
+}
+
+type imageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type"`
+	Data      string `json:"data"`
 }
 
 var anthropicToolID = regexp.MustCompile(`^toolu_[A-Za-z0-9_-]+$`)
@@ -128,20 +136,42 @@ func toBlocks(m *schema.AgenticMessage) ([]block, error) {
 				Input: input,
 			})
 		case b.FunctionToolResult != nil:
-			var text strings.Builder
-			for _, c := range b.FunctionToolResult.Content {
-				if c.Text != nil {
-					text.WriteString(c.Text.Text)
-				}
-			}
 			out = append(out, block{
 				Type:      "tool_result",
 				ToolUseID: toolUseID(b.FunctionToolResult.CallID),
-				Content:   text.String(),
+				Content:   toolResultContent(b.FunctionToolResult),
 			})
 		default:
 			return nil, fmt.Errorf("claude CLI model does not support %s content", b.Type)
 		}
 	}
 	return out, nil
+}
+
+// toolResultContent is a tool result's text, or text and image blocks when the
+// result has images (e.g. browser screenshots).
+func toolResultContent(r *schema.FunctionToolResult) any {
+	var text strings.Builder
+	var blocks []block
+	hasImage := false
+	for _, c := range r.Content {
+		switch {
+		case c.Text != nil:
+			text.WriteString(c.Text.Text)
+			if c.Text.Text != "" {
+				blocks = append(blocks, block{Type: "text", Text: c.Text.Text})
+			}
+		case c.Image != nil && c.Image.Base64Data != "":
+			hasImage = true
+			mime := c.Image.MIMEType
+			if mime == "" {
+				mime = "image/png"
+			}
+			blocks = append(blocks, block{Type: "image", Source: &imageSource{Type: "base64", MediaType: mime, Data: c.Image.Base64Data}})
+		}
+	}
+	if !hasImage {
+		return text.String()
+	}
+	return blocks
 }

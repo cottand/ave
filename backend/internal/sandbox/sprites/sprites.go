@@ -199,3 +199,29 @@ base64 < "$f" | tr -d '\n'`, sandbox.Quote(path), maxReadBytes)
 	}
 	return base64.StdEncoding.DecodeString(strings.TrimSpace(stdout.String()))
 }
+
+// Stream runs a command over the exec WebSocket with stdin attached. Closing
+// the stream cancels the session, which kills the command on the Sprite.
+func (e *Environment) Stream(ctx context.Context, command string) (io.ReadWriteCloser, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	cmd := e.client.Sprites.Exec.Command(e.name, "sh", "-lc", command)
+	cmd.Dir = e.workdir
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if err := cmd.Start(ctx); err != nil {
+		cancel()
+		return nil, err
+	}
+	return &sandbox.Stream{Reader: stdout, WriteCloser: stdin, Stop: func() {
+		cancel()
+		go func() { _ = cmd.Wait() }()
+	}}, nil
+}

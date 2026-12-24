@@ -82,3 +82,28 @@ func TestTranscriptReplaysStoredTurnMessages(t *testing.T) {
 		t.Fatalf("last line = %+v", lines(got)[4])
 	}
 }
+
+func TestTranscriptDropsEarlierScreenshots(t *testing.T) {
+	user := &domain.User{Name: "user"}
+	bot := &domain.Bot{Name: "bot"}
+	stored, _ := json.Marshal([]*schema.AgenticMessage{
+		agent.ToolCallMessage("call_1", "browser", `{"action":"screenshot"}`),
+		{Role: schema.AgenticRoleTypeUser, ContentBlocks: []*schema.ContentBlock{schema.NewContentBlock(&schema.FunctionToolResult{
+			CallID: "call_1", Name: "browser",
+			Content: []*schema.FunctionToolResultContentBlock{
+				{Type: schema.FunctionToolResultContentBlockTypeImage, Image: &schema.UserInputImage{Base64Data: "AAAA", MIMEType: "image/jpeg"}},
+			},
+		})}},
+		agent.AssistantMessage("I see a page."),
+	})
+	msgs := []store.Message{
+		{Text: "look", User: user, TurnID: "turn_1"},
+		{Text: "I see a page.", Bot: bot, TurnID: "turn_1"},
+		{Text: "and now?", User: user, TurnID: "turn_2"},
+	}
+	got := Transcript(msgs, map[string]string{"turn_1": string(stored)})
+	c := got[2].ContentBlocks[0].FunctionToolResult.Content[0]
+	if c.Image != nil || c.Text == nil || c.Text.Text != "[screenshot from an earlier turn]" {
+		t.Fatalf("earlier screenshots should be replaced by a note, got %+v", c)
+	}
+}

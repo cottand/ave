@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 	"github.com/cottand/ave/internal/agent"
 	"github.com/cottand/ave/internal/agent/models/fake"
@@ -132,5 +133,55 @@ func TestApprovalDenied(t *testing.T) {
 	}
 	if res.Text != "result: denied by the user: use ls instead" {
 		t.Fatalf("the model should see the denial, got %q", res.Text)
+	}
+}
+
+type imageTool struct{}
+
+func (imageTool) Info(context.Context) (*schema.ToolInfo, error) {
+	return &schema.ToolInfo{Name: "snap", Desc: "screenshot"}, nil
+}
+
+func (imageTool) InvokableRun(context.Context, *schema.ToolArgument, ...tool.Option) (*schema.ToolResult, error) {
+	data := "AAAA"
+	return &schema.ToolResult{Parts: []schema.ToolOutputPart{
+		{Type: schema.ToolPartTypeText, Text: "legend"},
+		{Type: schema.ToolPartTypeImage, Image: &schema.ToolOutputImage{MessagePartCommon: schema.MessagePartCommon{Base64Data: &data, MIMEType: "image/jpeg"}}},
+	}}, nil
+}
+
+func TestToolImagesReachTheModel(t *testing.T) {
+	var sawImage bool
+	model := &fake.Scripted{Reply: func(n int, input []*schema.AgenticMessage) (*schema.AgenticMessage, error) {
+		if n == 1 {
+			return agent.ToolCallMessage("call_1", "snap", `{}`), nil
+		}
+		for _, b := range input[len(input)-1].ContentBlocks {
+			if r := b.FunctionToolResult; r != nil {
+				for _, c := range r.Content {
+					if c.Image != nil && c.Image.Base64Data == "AAAA" && c.Image.MIMEType == "image/jpeg" {
+						sawImage = true
+					}
+				}
+			}
+		}
+		return agent.AssistantMessage("seen"), nil
+	}}
+	a, err := agent.New(t.Context(), agent.Options{
+		Model:         model,
+		Tools:         []tool.BaseTool{imageTool{}},
+		MaxIterations: 5,
+		Approver:      &askShell{},
+		Checkpoints:   &memCheckpoints{data: map[string][]byte{}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := a.Reply(sandbox.WithChat(t.Context(), "chat_1"), []*schema.AgenticMessage{agent.UserMessage("look")}, agent.Choice{}, "turn_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sawImage || res.Text != "seen" {
+		t.Fatalf("the model should receive the tool's image, got %+v", res)
 	}
 }

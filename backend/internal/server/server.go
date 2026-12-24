@@ -12,8 +12,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/cottand/ave/internal/agent"
+	"github.com/cottand/ave/internal/browser"
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
+	"github.com/cottand/ave/internal/sandbox"
 	"github.com/cottand/ave/internal/store"
 	"github.com/cottand/ave/internal/turns"
 	"github.com/cottand/ave/web"
@@ -34,6 +36,9 @@ type Options struct {
 	Turns  *turns.Runner
 	Hub    *turns.Hub
 	Agents *agent.Registry
+	// Sandbox and Lease enable the live browser view; nil without a sandbox.
+	Sandbox sandbox.Provider
+	Lease   *browser.Lease
 }
 
 func init() {
@@ -49,7 +54,10 @@ func New(opts Options) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 
-	h := &handlers{store: opts.Store, turns: opts.Turns, hub: opts.Hub, agents: opts.Agents}
+	h := &handlers{
+		dev: opts.Dev, store: opts.Store, turns: opts.Turns, hub: opts.Hub, agents: opts.Agents,
+		sandbox: opts.Sandbox, lease: opts.Lease, browserPort: browser.StreamPort,
+	}
 
 	api := r.Group("/api")
 	api.GET("/health", func(c *gin.Context) {
@@ -62,6 +70,7 @@ func New(opts Options) *gin.Engine {
 			ModeSetting:  guard.ModeSetting,
 			Modes:        guard.Modes,
 			DefaultMode:  guard.DefaultMode,
+			Browser:      opts.Sandbox != nil,
 		}
 		for _, a := range opts.Agents.All() {
 			out.Kinds = append(out.Kinds, kindJSON{Catalog: a.Catalog(), EffortSetting: a.Catalog().EffortSetting()})
@@ -81,6 +90,8 @@ func New(opts Options) *gin.Engine {
 	api.PUT("/chats/:id/settings", h.setChatSettings)
 	api.POST("/chats/:id/turns/:turnId/retry", h.retryTurn)
 	api.GET("/chats/:id/events", h.events)
+	api.GET("/chats/:id/browser/stream", h.browserStream)
+	api.GET("/chats/:id/turns/:turnId/screenshots/:callId", h.screenshot)
 
 	if assets := web.FS(); assets != nil {
 		r.NoRoute(spaHandler(assets))
@@ -90,10 +101,15 @@ func New(opts Options) *gin.Engine {
 }
 
 type handlers struct {
-	store  *store.Store
-	turns  *turns.Runner
-	hub    *turns.Hub
-	agents *agent.Registry
+	dev     bool
+	store   *store.Store
+	turns   *turns.Runner
+	hub     *turns.Hub
+	agents  *agent.Registry
+	sandbox sandbox.Provider
+	lease   *browser.Lease
+	// browserPort is agent-browser's stream port inside the sandbox.
+	browserPort int
 }
 
 // agentJSON is what the pickers offer: every available agent kind with its
@@ -106,6 +122,8 @@ type agentJSON struct {
 	ModeSetting string       `json:"modeSetting"`
 	Modes       []guard.Mode `json:"modes"`
 	DefaultMode guard.Mode   `json:"defaultMode"`
+	// Browser is whether chats have a browser the UI can show live.
+	Browser bool `json:"browser"`
 }
 
 type kindJSON struct {
@@ -131,6 +149,8 @@ type messageJSON struct {
 	Author    authorJSON        `json:"author"`
 	Citations []domain.Citation `json:"citations"`
 	Steps     []domain.Step     `json:"steps"`
+	// TurnID is the turn that produced a bot message.
+	TurnID string `json:"turnId,omitempty"`
 	// AgentKind, Model and Effort are what a user message asked for.
 	AgentKind string `json:"agentKind,omitempty"`
 	Model     string `json:"model,omitempty"`
@@ -527,6 +547,7 @@ func toMessageJSON(m store.Message) messageJSON {
 		out.Author = authorJSON{ID: m.User.ID, Name: m.User.Name}
 	} else {
 		out.Kind = "bot"
+		out.TurnID = m.TurnID
 		out.Author = authorJSON{ID: m.Bot.ID, Name: m.Bot.Name}
 	}
 	return out

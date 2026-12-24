@@ -43,6 +43,23 @@ func ParseMode(s string) (Mode, bool) {
 // readOnly tools only look at things, so no mode asks about them.
 var readOnly = map[string]bool{"web_search": true, "read_file": true}
 
+// browserReadOnly are the browser actions that only look at the page.
+var browserReadOnly = map[string]bool{"snapshot": true, "get_text": true, "get_url": true, "screenshot": true}
+
+func isReadOnly(c Call) bool {
+	if readOnly[c.Tool] {
+		return true
+	}
+	if c.Tool == "browser" {
+		var args struct {
+			Action string `json:"action"`
+		}
+		_ = json.Unmarshal([]byte(c.Arguments), &args)
+		return browserReadOnly[args.Action]
+	}
+	return false
+}
+
 // Rule allows a tool in a chat: every call, or only calls with exactly these
 // arguments.
 type Rule struct {
@@ -148,7 +165,7 @@ func Decide(ctx context.Context, run Run, call Call, classifier *Classifier) Out
 	switch {
 	case run.Mode == ModeYOLO:
 		return Outcome{Allow: true, By: "mode"}
-	case readOnly[call.Tool]:
+	case isReadOnly(call):
 		return Outcome{Allow: true, By: "mode", Reason: "read-only"}
 	}
 	for _, r := range run.Rules {

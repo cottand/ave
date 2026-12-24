@@ -342,7 +342,7 @@ func Transcript(msgs []store.Message, turnMsgs map[string]string) []*schema.Agen
 		flush()
 		var stored []*schema.AgenticMessage
 		if json.Unmarshal([]byte(turnMsgs[m.TurnID]), &stored) == nil && len(stored) > 0 {
-			out = append(out, stored...)
+			out = append(out, withoutImages(stored)...)
 		} else {
 			out = append(out, agent.AssistantMessage(m.Text))
 		}
@@ -362,7 +362,7 @@ func toOutput(res agent.Result) (store.TurnOutput, error) {
 	}
 	steps := make([]domain.Step, len(res.Steps))
 	for i, st := range res.Steps {
-		steps[i] = domain.Step{Tool: st.Tool, Label: st.Label}
+		steps[i] = domain.Step{CallID: st.CallID, Tool: st.Tool, Label: st.Label}
 	}
 	return store.TurnOutput{
 		Text:             res.Text,
@@ -375,6 +375,29 @@ func toOutput(res agent.Result) (store.TurnOutput, error) {
 		CacheWriteTokens: res.Usage.CacheWriteTokens,
 		WebSearches:      res.Usage.WebSearches,
 	}, nil
+}
+
+// withoutImages replaces images in tool results (e.g. screenshots) with a
+// note: they matter to the turn that took them, and would fill the context if
+// replayed every turn after.
+func withoutImages(msgs []*schema.AgenticMessage) []*schema.AgenticMessage {
+	for _, m := range msgs {
+		for _, b := range m.ContentBlocks {
+			r := b.FunctionToolResult
+			if r == nil {
+				continue
+			}
+			for i, c := range r.Content {
+				if c.Image != nil {
+					r.Content[i] = &schema.FunctionToolResultContentBlock{
+						Type: schema.FunctionToolResultContentBlockTypeText,
+						Text: &schema.UserInputText{Text: "[screenshot from an earlier turn]"},
+					}
+				}
+			}
+		}
+	}
+	return msgs
 }
 
 func boolInt(b bool) int {

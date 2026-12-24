@@ -372,3 +372,27 @@ func TestStripReminders(t *testing.T) {
 		t.Fatal("unparseable bodies must pass through unchanged")
 	}
 }
+
+func TestFramesCarryImages(t *testing.T) {
+	result := &schema.AgenticMessage{Role: schema.AgenticRoleTypeUser, ContentBlocks: []*schema.ContentBlock{schema.NewContentBlock(&schema.FunctionToolResult{
+		CallID: "toolu_1",
+		Name:   "browser",
+		Content: []*schema.FunctionToolResultContentBlock{
+			{Type: schema.FunctionToolResultContentBlockTypeText, Text: &schema.UserInputText{Text: "legend"}},
+			{Type: schema.FunctionToolResultContentBlockTypeImage, Image: &schema.UserInputImage{Base64Data: "AAAA", MIMEType: "image/jpeg"}},
+		},
+	})}}
+	_, frames, err := buildFrames([]*schema.AgenticMessage{
+		agent.UserMessage("look"),
+		agent.ToolCallMessage("toolu_1", "browser", `{"action":"screenshot"}`),
+		result,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(frames[2].Message.Content[0])
+	want := `{"type":"tool_result","tool_use_id":"toolu_1","content":[{"type":"text","text":"legend"},{"type":"image","source":{"type":"base64","media_type":"image/jpeg","data":"AAAA"}}]}`
+	if string(encoded) != want {
+		t.Fatalf("got  %s\nwant %s", encoded, want)
+	}
+}

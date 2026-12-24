@@ -64,18 +64,11 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 		// path, retry a search) rather than ending the turn.
 		wrapped := make([]tool.BaseTool, len(opts.Tools))
 		for i, t := range opts.Tools {
-			wrapped[i] = utils.WrapToolWithErrorHandler(t, func(_ context.Context, err error) string {
-				return "error: " + err.Error()
-			})
-			// The gate goes outside the error handler, which would otherwise
-			// turn its interrupt into a tool result.
-			if opts.Approver != nil {
-				invokable, ok := wrapped[i].(tool.InvokableTool)
-				if !ok {
-					return nil, fmt.Errorf("tool %T is not invokable and can't be gated", t)
-				}
-				wrapped[i] = guard.Gate(invokable, opts.Approver)
+			w, err := wrapTool(t, opts.Approver)
+			if err != nil {
+				return nil, err
 			}
+			wrapped[i] = w
 		}
 		cfg.ToolsConfig = adk.ToolsConfig{ToolsNodeConfig: compose.ToolsNodeConfig{Tools: wrapped}}
 	}
@@ -87,6 +80,44 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 		return nil, fmt.Errorf("an approver needs a checkpoint store")
 	}
 	return &Agent{info: opts.Info, catalog: opts.Catalog, agent: a, checkpoints: opts.Checkpoints}, nil
+}
+
+// wrapTool turns a failing call into a result the model can react to (fix a
+// path, retry a search) rather than ending the turn, and gates it with the
+// approver. The gate goes outside the error handling, which would otherwise
+// turn its interrupt into a tool result.
+func wrapTool(t tool.BaseTool, approver guard.Approver) (tool.BaseTool, error) {
+	if enhanced, ok := t.(tool.EnhancedInvokableTool); ok {
+		var w tool.EnhancedInvokableTool = &enhancedErrors{enhanced}
+		if approver != nil {
+			w = guard.GateEnhanced(w, approver)
+		}
+		return w, nil
+	}
+	w := utils.WrapToolWithErrorHandler(t, func(_ context.Context, err error) string {
+		return "error: " + err.Error()
+	})
+	if approver == nil {
+		return w, nil
+	}
+	invokable, ok := w.(tool.InvokableTool)
+	if !ok {
+		return nil, fmt.Errorf("tool %T is not invokable and can't be gated", t)
+	}
+	return guard.Gate(invokable, approver), nil
+}
+
+// enhancedErrors is WrapToolWithErrorHandler for tools with rich results.
+type enhancedErrors struct {
+	tool.EnhancedInvokableTool
+}
+
+func (e *enhancedErrors) InvokableRun(ctx context.Context, arg *schema.ToolArgument, opts ...tool.Option) (*schema.ToolResult, error) {
+	res, err := e.EnhancedInvokableTool.InvokableRun(ctx, arg, opts...)
+	if err != nil {
+		return &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: "error: " + err.Error()}}}, nil
+	}
+	return res, nil
 }
 
 func (a *Agent) Info() Info {
@@ -276,6 +307,9 @@ func summarize(msgs []*schema.AgenticMessage) (Result, error) {
 func step(call *schema.FunctionToolCall) Step {
 	var args map[string]any
 	_ = json.Unmarshal([]byte(call.Arguments), &args)
+	if call.Name == "browser" {
+		return Step{CallID: call.CallID, Tool: call.Name, Label: browserLabel(args)}
+	}
 	label := call.Name
 	for _, key := range []string{"query", "command", "url", "path"} {
 		if s, ok := args[key].(string); ok && strings.TrimSpace(s) != "" {
@@ -284,6 +318,28 @@ func step(call *schema.FunctionToolCall) Step {
 		}
 	}
 	return Step{CallID: call.CallID, Tool: call.Name, Label: label}
+}
+
+// browserLabel is the action and its target, e.g. "open example.com" or
+// "click e3".
+func browserLabel(args map[string]any) string {
+	action, _ := args["action"].(string)
+	str := func(k string) string { s, _ := args[k].(string); return s }
+	switch action {
+	case "open":
+		return "open " + str("url")
+	case "click", "fill", "type", "select", "get_text":
+		if ref := strings.TrimPrefix(str("ref"), "@"); ref != "" {
+			return action + " " + ref
+		}
+	case "press":
+		return "press " + str("key")
+	case "click_xy":
+		x, _ := args["x"].(float64)
+		y, _ := args["y"].(float64)
+		return fmt.Sprintf("click at %.0f,%.0f", x, y)
+	}
+	return action
 }
 
 func addUsage(u *Usage, meta *schema.AgenticResponseMeta) {

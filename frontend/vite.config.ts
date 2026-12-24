@@ -7,7 +7,7 @@ export default defineConfig({
 	plugins: [tailwindcss(), sveltekit({ adapter: adapter({ fallback: 'index.html' }) })],
 	server: {
 		proxy: {
-			'/api': 'http://127.0.0.1:5955'
+			'/api': { target: 'http://127.0.0.1:5955', ws: true }
 		}
 	}
 });

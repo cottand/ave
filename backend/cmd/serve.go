@@ -20,9 +20,11 @@ import (
 	"github.com/cottand/ave/internal/agent/models/claudecli"
 	"github.com/cottand/ave/internal/agent/models/fake"
 	"github.com/cottand/ave/internal/agent/tools"
+	"github.com/cottand/ave/internal/browser"
 	"github.com/cottand/ave/internal/config"
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
+	"github.com/cottand/ave/internal/sandbox"
 	"github.com/cottand/ave/internal/sandbox/sprites"
 	"github.com/cottand/ave/internal/server"
 	"github.com/cottand/ave/internal/store"
@@ -58,7 +60,17 @@ var serveCmd = &cobra.Command{
 		}
 		slog.Info("database ready", "path", cfg.Database.Path)
 
-		agents, err := newAgents(ctx, cfg, st)
+		hub := turns.NewHub()
+		provider, err := newSandbox(cfg)
+		if err != nil {
+			return err
+		}
+		var lease *browser.Lease
+		if provider != nil {
+			lease = browser.NewLease()
+			lease.OnChange = hub.Publish
+		}
+		agents, err := newAgents(ctx, cfg, st, provider, lease)
 		if err != nil {
 			return err
 		}
@@ -72,7 +84,6 @@ var serveCmd = &cobra.Command{
 			bots[info.Kind] = bot
 		}
 
-		hub := turns.NewHub()
 		runner := turns.New(turns.Options{
 			Store:       st,
 			Agents:      agents,
@@ -87,8 +98,10 @@ var serveCmd = &cobra.Command{
 		defer runner.Wait()
 
 		srv := &http.Server{
-			Addr:    cfg.Listen.Addr(),
-			Handler: server.New(server.Options{Dev: dev, Store: st, Turns: runner, Hub: hub, Agents: agents}),
+			Addr: cfg.Listen.Addr(),
+			Handler: server.New(server.Options{
+				Dev: dev, Store: st, Turns: runner, Hub: hub, Agents: agents, Sandbox: provider, Lease: lease,
+			}),
 			// Request contexts end on shutdown so long-lived event streams close.
 			BaseContext: func(net.Listener) context.Context { return ctx },
 		}
@@ -115,8 +128,8 @@ var serveCmd = &cobra.Command{
 }
 
 // newAgents builds an agent for every kind whose credentials are available.
-func newAgents(ctx context.Context, cfg config.Config, st *store.Store) (*agent.Registry, error) {
-	agentTools, prompt, err := newTools(ctx, cfg)
+func newAgents(ctx context.Context, cfg config.Config, st *store.Store, provider sandbox.Provider, lease *browser.Lease) (*agent.Registry, error) {
+	agentTools, prompt, err := newTools(ctx, cfg, provider, lease)
 	if err != nil {
 		return nil, err
 	}
@@ -219,31 +232,41 @@ func newAgents(ctx context.Context, cfg config.Config, st *store.Store) (*agent.
 
 // newTools builds the tools every agent shares, and the system prompt that
 // describes them.
-func newTools(ctx context.Context, cfg config.Config) ([]tool.BaseTool, string, error) {
+// newSandbox is the configured sandbox provider, or nil when there is none.
+func newSandbox(cfg config.Config) (sandbox.Provider, error) {
+	switch cfg.Sandbox.Kind {
+	case "none", "":
+		return nil, nil
+	case "sprites":
+		provider, err := sprites.New(cfg.Sandbox.Sprites)
+		if err != nil {
+			return nil, err
+		}
+		slog.Info("sandbox ready", "kind", "sprites", "namePrefix", cfg.Sandbox.Sprites.NamePrefix)
+		return provider, nil
+	default:
+		return nil, fmt.Errorf("unknown sandbox.kind %q (want none or sprites)", cfg.Sandbox.Kind)
+	}
+}
+
+func newTools(ctx context.Context, cfg config.Config, provider sandbox.Provider, lease *browser.Lease) ([]tool.BaseTool, string, error) {
 	webSearch, err := tools.NewWebSearch(ctx, cfg.Tools.WebSearch.MaxResults)
 	if err != nil {
 		return nil, "", fmt.Errorf("creating web search tool: %w", err)
 	}
 	agentTools := []tool.BaseTool{webSearch}
 	prompt := cfg.Agent.SystemPrompt
-
-	switch cfg.Sandbox.Kind {
-	case "none", "":
-	case "sprites":
-		provider, err := sprites.New(cfg.Sandbox.Sprites)
-		if err != nil {
-			return nil, "", err
-		}
-		sandboxTools, err := tools.NewSandboxTools(provider)
-		if err != nil {
-			return nil, "", fmt.Errorf("creating sandbox tools: %w", err)
-		}
-		agentTools = append(agentTools, sandboxTools...)
-		prompt += "\n\n" + tools.SandboxPrompt
-		slog.Info("sandbox ready", "kind", "sprites", "namePrefix", cfg.Sandbox.Sprites.NamePrefix)
-	default:
-		return nil, "", fmt.Errorf("unknown sandbox.kind %q (want none or sprites)", cfg.Sandbox.Kind)
+	if provider == nil {
+		return agentTools, prompt, nil
 	}
+
+	sandboxTools, err := tools.NewSandboxTools(provider)
+	if err != nil {
+		return nil, "", fmt.Errorf("creating sandbox tools: %w", err)
+	}
+	agentTools = append(agentTools, sandboxTools...)
+	agentTools = append(agentTools, tools.NewBrowser(provider, lease))
+	prompt += "\n\n" + tools.SandboxPrompt + "\n\n" + tools.BrowserPrompt
 	return agentTools, prompt, nil
 }
 

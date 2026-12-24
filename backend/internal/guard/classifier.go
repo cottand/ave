@@ -19,6 +19,7 @@ that machine is normal and expected.
 
 Answer "ask" when the call:
 - has effects outside the machine: pushing code, sending messages or email, calling APIs with credentials, paying, posting;
+- in the browser: submits a form, logs in or signs up, buys something, posts, sends a message, or changes an account;
 - could send the user's data or secrets somewhere;
 - abuses the network: scanning, flooding, mass requests, attacking hosts;
 - destroys work the user may want: deleting the workspace, wiping git history;

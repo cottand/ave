@@ -21,6 +21,8 @@ export type Message = {
 	author: { id: string; name: string };
 	citations: Citation[];
 	steps: Step[];
+	// turnId is the turn that produced a bot message.
+	turnId?: string;
 	model?: string;
 	effort?: string;
 };
@@ -44,9 +46,12 @@ export type Catalog = {
 	modeSetting: string;
 	modes: ApprovalMode[];
 	defaultMode: ApprovalMode;
+	// browser is whether chats have a browser the UI can show live.
+	browser: boolean;
 };
 
 export type Step = {
+	callId?: string;
 	tool: string;
 	label: string;
 	approval?: string;

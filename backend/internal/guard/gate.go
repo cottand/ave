@@ -55,6 +55,11 @@ func Gate(t tool.InvokableTool, approver Approver) tool.InvokableTool {
 	return &gate{tool: t, approver: approver}
 }
 
+// GateEnhanced is Gate for tools returning rich results, e.g. images.
+func GateEnhanced(t tool.EnhancedInvokableTool, approver Approver) tool.EnhancedInvokableTool {
+	return &enhancedGate{tool: t, approver: approver}
+}
+
 type gate struct {
 	tool     tool.InvokableTool
 	approver Approver
@@ -65,33 +70,67 @@ func (g *gate) Info(ctx context.Context) (*schema.ToolInfo, error) {
 }
 
 func (g *gate) InvokableRun(ctx context.Context, args string, opts ...tool.Option) (string, error) {
+	run, deniedReason, err := admit(ctx, g.tool, g.approver, args)
+	if err != nil || !run {
+		return deniedReason, err
+	}
+	return g.tool.InvokableRun(ctx, args, opts...)
+}
+
+type enhancedGate struct {
+	tool     tool.EnhancedInvokableTool
+	approver Approver
+}
+
+func (g *enhancedGate) Info(ctx context.Context) (*schema.ToolInfo, error) {
+	return g.tool.Info(ctx)
+}
+
+func (g *enhancedGate) InvokableRun(ctx context.Context, arg *schema.ToolArgument, opts ...tool.Option) (*schema.ToolResult, error) {
+	var args string
+	if arg != nil {
+		args = arg.Text
+	}
+	run, deniedReason, err := admit(ctx, g.tool, g.approver, args)
+	if err != nil {
+		return nil, err
+	}
+	if !run {
+		return &schema.ToolResult{Parts: []schema.ToolOutputPart{{Type: schema.ToolPartTypeText, Text: deniedReason}}}, nil
+	}
+	return g.tool.InvokableRun(ctx, arg, opts...)
+}
+
+// admit decides whether a call may run. When it may not, deniedReason is the
+// result to give the model; an interrupt error pauses the run for the user.
+func admit(ctx context.Context, t tool.BaseTool, approver Approver, args string) (run bool, deniedReason string, err error) {
 	if interrupted, _, approvalID := compose.GetInterruptState[string](ctx); interrupted {
 		resumed, hasDecision, d := compose.GetResumeContext[Decision](ctx)
 		if !resumed || !hasDecision {
 			// Another call is being resumed; keep waiting.
-			return "", tool.StatefulInterrupt(ctx, Interrupt{ApprovalID: approvalID}, approvalID)
+			return false, "", tool.StatefulInterrupt(ctx, Interrupt{ApprovalID: approvalID}, approvalID)
 		}
 		if !d.Allow {
-			return denied(d.Reason), nil
+			return false, denied(d.Reason), nil
 		}
-		return g.tool.InvokableRun(ctx, args, opts...)
+		return true, "", nil
 	}
 
-	info, err := g.tool.Info(ctx)
+	info, err := t.Info(ctx)
 	if err != nil {
-		return "", err
+		return false, "", err
 	}
-	v, err := g.approver.Check(ctx, Call{CallID: compose.GetToolCallID(ctx), Tool: info.Name, Arguments: args})
+	v, err := approver.Check(ctx, Call{CallID: compose.GetToolCallID(ctx), Tool: info.Name, Arguments: args})
 	if err != nil {
-		return "", fmt.Errorf("checking tool call: %w", err)
+		return false, "", fmt.Errorf("checking tool call: %w", err)
 	}
 	switch {
 	case v.Pending:
-		return "", tool.StatefulInterrupt(ctx, Interrupt{ApprovalID: v.ApprovalID}, v.ApprovalID)
+		return false, "", tool.StatefulInterrupt(ctx, Interrupt{ApprovalID: v.ApprovalID}, v.ApprovalID)
 	case v.Allow:
-		return g.tool.InvokableRun(ctx, args, opts...)
+		return true, "", nil
 	default:
-		return denied(v.Reason), nil
+		return false, denied(v.Reason), nil
 	}
 }
 

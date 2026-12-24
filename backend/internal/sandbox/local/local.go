@@ -5,6 +5,7 @@ package local
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,4 +80,30 @@ func (p *Provider) For(_ context.Context, chatID string) (sandbox.Environment, e
 		return nil, err
 	}
 	return &Environment{Dir: dir}, nil
+}
+
+func (e *Environment) Stream(ctx context.Context, command string) (io.ReadWriteCloser, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(ctx, "sh", "-c", command)
+	cmd.Dir = e.Dir
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return nil, err
+	}
+	return &sandbox.Stream{Reader: stdout, WriteCloser: stdin, Stop: func() {
+		cancel()
+		go func() { _ = cmd.Wait() }()
+	}}, nil
 }

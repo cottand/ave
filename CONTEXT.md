@@ -2,7 +2,7 @@
 
 ## Architecture
 
-- **Layout**: `backend/` is the Go module `github.com/cottand/ave`, `frontend/` is the SvelteKit app, and `flake.nix` builds both.
+- **Layout**: `backend/` is the Go module `github.com/cottand/ave`, `frontend/` is the SvelteKit app, and `flake.nix` builds both (the frontend and Docker image are in `nix/`).
   `dev.sh` (run inside `nix develop`) starts the Go server on :5955 and the Vite dev server. Vite proxies `/api` to the Go server.
 - **Backend**: cobra CLI (`cmd/`), with `ave serve` as the server. Config uses viper (`internal/config`) with precedence
   defaults < `--config` file < `AVE_*` env vars (e.g. `AVE_LISTEN_PORT`, `AVE_DATABASE_PATH`) < flags.
@@ -57,6 +57,24 @@
     - `none`: the default.
   - `sandbox/local` exists only for tests. The Sprites token comes from `SPRITES_TOKEN` and never enters a Sprite.
     `dev.sh` enables Sprites when `SPRITES_TOKEN` is set, with the name prefix `ave-dev`.
+- **Browser** (`internal/browser`, tool in `internal/agent/tools/browser.go`): with a sandbox, the agent gets a
+  `browser` tool driving Vercel's agent-browser CLI in the chat's machine.
+  - It installs agent-browser (pinned `browser.Version`) under `~/.ave/agent-browser` on first use, plus Chrome for
+    Testing, and its system libraries when sudo works.
+  - Actions use element refs from `snapshot -i`, or CSS-pixel coordinates from a screenshot. Actions that change the
+    page return a fresh snapshot.
+  - `screenshot` returns a JPEG image part. Tools with image results are Eino `EnhancedInvokableTool`s, gated by
+    `guard.GateEnhanced`. The claude-cli model sends them as image blocks in `tool_result`.
+  - Earlier turns' images are replaced by a text note when the transcript is replayed. The UI shows them as thumbnails
+    via `GET /api/chats/:id/turns/:turnId/screenshots/:callId`.
+  - Live view: agent-browser's stream server listens on `127.0.0.1:9223` inside the machine. `GET
+    /api/chats/:id/browser/stream` is a WebSocket: ave tunnels to that port through an exec session (`sandbox.Streamer`
+    running a python3/nc byte relay; Sprites has no port forwarding) and relays frames, url and tab messages to the UI.
+  - A viewer sends `ave.take`/`ave.release` to take control. Only the holder's `input_*` events reach the browser, and
+    the browser tool refuses actions while anyone holds control. Control is per chat, in memory, and released when the
+    viewer disconnects.
+  - The UI panel sits beside the chat (a drawer on phones). It opens when a new browser step appears, and only streams
+    while visible, since an open stream keeps the Sprite awake.
 - **Turns** (`internal/turns`): a turn is one agent run. It claims every unanswered user message in the chat, so messages
   sent while a turn runs are batched into the next one. One worker per chat runs turns in order. A turn records
   status/error, agent and model, token usage, and the run's Eino messages as JSON. Later turns replay those messages, so
@@ -71,7 +89,8 @@
 - **Guardrails** (`internal/guard`): every tool is wrapped by a gate. The chat setting `tools.approval.mode` is `ask`
   (the default), `auto` or `yolo`. Decision order:
   1. YOLO allows everything.
-  2. Read-only tools (`web_search`, `read_file`) and the chat's "always allow" rules (`tool_rules`: a whole tool, or an
+  2. Read-only calls (`web_search`, `read_file`, and the browser's `snapshot`, `get_text`, `get_url` and `screenshot`)
+     and the chat's "always allow" rules (`tool_rules`: a whole tool, or an
      exact call) pass.
   3. Ask mode asks.
   4. Auto mode always asks about a list of dangerous patterns (privilege escalation, `curl | sh`, pushes, remote
@@ -105,5 +124,5 @@
 
 Go dependencies are vendored: after `go get` (in `backend/`), run `go mod tidy && go mod vendor` and commit `vendor/` alongside
 `go.mod`/`go.sum` (the nix build uses `vendorHash = null`, so no hash needs updating). Frontend dependencies are
-managed with bun: after `bun add` (in `frontend/`), commit `frontend/bun.lock`, then in `flake.nix` set the `nodeModules` `outputHash` to
+managed with bun: after `bun add` (in `frontend/`), commit `frontend/bun.lock`, then in `nix/frontend.nix` set the `nodeModules` `outputHash` to
 `lib.fakeHash`, run `nix build`, and replace it with the `got:` hash nix reports.

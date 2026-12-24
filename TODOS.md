@@ -45,6 +45,12 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
   latency and the Anthropic usage. Keep the current fallback: any doubt, error or timeout asks the user.
 - **More backends**: Docker/Podman (keyless dev), local VMs.
 - **Network policy and URLs**: restrict a Sprite's egress; expose its HTTP services in the UI.
+- **Browser follow-ups**:
+  - persistent browser profiles and logins (the browser resets when the Sprite warm-stops);
+  - tell the agent what the user did while they had control;
+  - open the live view while a turn runs, not only once a browser step is recorded (needs live tool events);
+  - ack pacing for slow links, forwarding the viewer's acks;
+  - a full-desktop option (noVNC over a desktop, like Hermes), and cloud browser backends.
 
 ## Conversation and context
 
