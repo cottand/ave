@@ -11,6 +11,7 @@ import (
 
 	"github.com/cottand/ave/internal/agent"
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/guard"
 	"github.com/cottand/ave/internal/store"
 	"github.com/cottand/ave/internal/turns"
 	"github.com/cottand/ave/web"
@@ -52,6 +53,9 @@ func New(opts Options) *gin.Engine {
 			Catalog:       opts.Catalog,
 			ModelSetting:  agent.ModelSetting,
 			EffortSetting: opts.Catalog.EffortSetting(),
+			ModeSetting:   guard.ModeSetting,
+			Modes:         guard.Modes,
+			DefaultMode:   guard.DefaultMode,
 		})
 	})
 	api.GET("/chats", h.listChats)
@@ -59,6 +63,9 @@ func New(opts Options) *gin.Engine {
 	api.POST("/chats/:id/messages", h.sendMessage)
 	api.GET("/chats/:id/turns", h.activeTurns)
 	api.GET("/chats/:id/settings", h.chatSettings)
+	api.POST("/chats/:id/approvals/:approvalId", h.answerApproval)
+	api.GET("/chats/:id/rules", h.chatRules)
+	api.DELETE("/chats/:id/rules", h.deleteRule)
 	api.PUT("/chats/:id/settings", h.setChatSettings)
 	api.POST("/chats/:id/turns/:turnId/retry", h.retryTurn)
 	api.GET("/chats/:id/events", h.events)
@@ -83,6 +90,10 @@ type agentJSON struct {
 	// ModelSetting and EffortSetting are the chat setting keys for the pickers.
 	ModelSetting  string `json:"modelSetting"`
 	EffortSetting string `json:"effortSetting"`
+	// ModeSetting is the chat setting key for the tool approval mode.
+	ModeSetting string       `json:"modeSetting"`
+	Modes       []guard.Mode `json:"modes"`
+	DefaultMode guard.Mode   `json:"defaultMode"`
 }
 
 type chatJSON struct {
@@ -113,6 +124,21 @@ type turnJSON struct {
 	Status    domain.TurnStatus `json:"status"`
 	Error     string            `json:"error,omitempty"`
 	CreatedAt time.Time         `json:"createdAt"`
+	// Approvals are the calls an awaiting turn waits on.
+	Approvals []approvalJSON `json:"approvals,omitempty"`
+}
+
+type approvalJSON struct {
+	ID        string `json:"id"`
+	Tool      string `json:"tool"`
+	Arguments string `json:"arguments"`
+	By        string `json:"by"`
+	Reason    string `json:"reason"`
+}
+
+type ruleJSON struct {
+	Tool      string `json:"tool"`
+	Arguments string `json:"arguments"`
 }
 
 func (h *handlers) listChats(c *gin.Context) {
@@ -183,6 +209,12 @@ func (h *handlers) sendMessage(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
+	// A message sent while the agent waits for approval denies the pending
+	// calls and continues that turn.
+	if _, err := h.store.ContinueAwaiting(c, chatID, msg.ID, text); err != nil {
+		internalError(c, err)
+		return
+	}
 	h.hub.Publish(chatID)
 	h.turns.Kick(chatID)
 	c.JSON(http.StatusCreated, toMessageJSON(msg))
@@ -199,9 +231,18 @@ func (h *handlers) activeTurns(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
+	pending, err := h.store.PendingApprovals(c, chatID)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	byTurn := map[string][]approvalJSON{}
+	for _, a := range pending {
+		byTurn[a.TurnID] = append(byTurn[a.TurnID], approvalJSON{ID: a.ID, Tool: a.Tool, Arguments: a.Arguments, By: a.DecidedBy, Reason: a.Reason})
+	}
 	out := make([]turnJSON, len(ts))
 	for i, t := range ts {
-		out[i] = turnJSON{ID: t.ID, Status: t.Status, Error: t.Error, CreatedAt: t.CreatedAt}
+		out[i] = turnJSON{ID: t.ID, Status: t.Status, Error: t.Error, CreatedAt: t.CreatedAt, Approvals: byTurn[t.ID]}
 	}
 	c.JSON(http.StatusOK, out)
 }
@@ -237,6 +278,89 @@ func (h *handlers) setChatSettings(c *gin.Context) {
 		return
 	}
 	if err := h.store.SetChatSettings(c, chatID, req); err != nil {
+		internalError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+type answerRequest struct {
+	Decision string `json:"decision"`
+	// Remember is "none", "tool" (always allow the tool in this chat) or
+	// "exact" (always allow exactly this call).
+	Remember string `json:"remember"`
+	Message  string `json:"message"`
+}
+
+func (h *handlers) answerApproval(c *gin.Context) {
+	chatID := c.Param("id")
+	var req answerRequest
+	if err := c.ShouldBindJSON(&req); err != nil || (req.Decision != "allow" && req.Decision != "deny") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": `decision must be "allow" or "deny"`})
+		return
+	}
+	a, err := h.store.GetApproval(c, chatID, c.Param("approvalId"))
+	if errors.Is(err, store.ErrApprovalNotPending) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "approval not found"})
+		return
+	} else if err != nil {
+		internalError(c, err)
+		return
+	}
+
+	allow := req.Decision == "allow"
+	if allow && req.Remember != "" && req.Remember != "none" {
+		rule := domain.ToolRule{ChatID: chatID, Tool: a.Tool}
+		switch req.Remember {
+		case "tool":
+		case "exact":
+			rule.Arguments = guard.NormalizeArguments(a.Arguments)
+		default:
+			c.JSON(http.StatusBadRequest, gin.H{"error": `remember must be "none", "tool" or "exact"`})
+			return
+		}
+		if err := h.store.AddRule(c, rule); err != nil {
+			internalError(c, err)
+			return
+		}
+	}
+
+	_, ready, err := h.store.DecideApproval(c, chatID, a.ID, allow, strings.TrimSpace(req.Message))
+	if errors.Is(err, store.ErrApprovalNotPending) {
+		c.JSON(http.StatusConflict, gin.H{"error": "approval is no longer pending"})
+		return
+	} else if err != nil {
+		internalError(c, err)
+		return
+	}
+	h.hub.Publish(chatID)
+	if ready {
+		h.turns.Kick(chatID)
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *handlers) chatRules(c *gin.Context) {
+	chatID := c.Param("id")
+	rules, err := h.store.ChatRules(c, chatID)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	out := make([]ruleJSON, len(rules))
+	for i, r := range rules {
+		out[i] = ruleJSON{Tool: r.Tool, Arguments: r.Arguments}
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (h *handlers) deleteRule(c *gin.Context) {
+	var req ruleJSON
+	if err := c.ShouldBindJSON(&req); err != nil || req.Tool == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "body must name a tool"})
+		return
+	}
+	if err := h.store.DeleteRule(c, c.Param("id"), req.Tool, req.Arguments); err != nil {
 		internalError(c, err)
 		return
 	}

@@ -60,6 +60,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 		&domain.BotMessage{},
 		&domain.Turn{},
 		&domain.ChatSetting{},
+		&domain.ToolApproval{},
+		&domain.ToolRule{},
+		&domain.TurnCheckpoint{},
 	)
 }
 
@@ -191,6 +194,14 @@ func (s *Store) ClaimTurn(ctx context.Context, chatID string) (*domain.Turn, err
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
+		}
+
+		var awaiting int64
+		if err := tx.Model(&domain.Turn{}).Where("chat_id = ? AND status = ?", chatID, domain.TurnAwaiting).Count(&awaiting).Error; err != nil {
+			return err
+		}
+		if awaiting > 0 {
+			return nil
 		}
 
 		var unclaimed int64
@@ -333,7 +344,7 @@ func (s *Store) RecoverTurns(ctx context.Context) ([]string, error) {
 func (s *Store) ActiveTurns(ctx context.Context, chatID string) ([]domain.Turn, error) {
 	var turns []domain.Turn
 	err := s.db.WithContext(ctx).
-		Where("chat_id = ? AND status IN ?", chatID, []domain.TurnStatus{domain.TurnPending, domain.TurnRunning, domain.TurnFailed}).
+		Where("chat_id = ? AND status IN ?", chatID, []domain.TurnStatus{domain.TurnPending, domain.TurnRunning, domain.TurnFailed, domain.TurnAwaiting}).
 		Order("created_at, id").
 		Find(&turns).Error
 	return turns, err
@@ -392,4 +403,203 @@ func (s *Store) SetChatSettings(ctx context.Context, chatID string, settings map
 		Columns:   []clause.Column{{Name: "chat_id"}, {Name: "setting_key"}},
 		DoUpdates: clause.AssignmentColumns([]string{"setting_value", "updated_at"}),
 	}).Create(&rows).Error
+}
+
+var ErrApprovalNotPending = errors.New("approval is not pending")
+
+func (s *Store) CreateApproval(ctx context.Context, a *domain.ToolApproval) error {
+	return s.db.WithContext(ctx).Create(a).Error
+}
+
+// PauseTurn parks a turn until the user answers its approvals. messages are
+// what the run produced so far; interrupts maps each pending approval to the
+// Eino interrupt it resumes.
+func (s *Store) PauseTurn(ctx context.Context, turn *domain.Turn, messages string, interrupts map[string]string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for approvalID, interruptID := range interrupts {
+			if err := tx.Model(&domain.ToolApproval{}).Where("id = ?", approvalID).
+				Update("interrupt_id", interruptID).Error; err != nil {
+				return err
+			}
+		}
+		turn.Status = domain.TurnAwaiting
+		turn.Messages = messages
+		return tx.Select("status", "messages").Updates(turn).Error
+	})
+}
+
+// DecideApproval records the user's answer. When it was the turn's last
+// pending approval the turn is queued to resume, and ready reports that.
+func (s *Store) DecideApproval(ctx context.Context, chatID, approvalID string, allow bool, reason string) (turnID string, ready bool, err error) {
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var a domain.ToolApproval
+		if err := tx.First(&a, "id = ? AND chat_id = ?", approvalID, chatID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrApprovalNotPending
+			}
+			return err
+		}
+		if a.Status != domain.ApprovalPending {
+			return ErrApprovalNotPending
+		}
+		turnID = a.TurnID
+		if err := decide(tx, tx.Where("id = ?", approvalID), allow, reason); err != nil {
+			return err
+		}
+		ready, err = queueIfDecided(tx, turnID)
+		return err
+	})
+	return turnID, ready, err
+}
+
+// ContinueAwaiting hands a new user message to the chat's turn awaiting
+// approvals, if any: its pending calls are denied with the message as the
+// reason, and the turn resumes with the message claimed by it.
+func (s *Store) ContinueAwaiting(ctx context.Context, chatID, messageID, text string) (bool, error) {
+	continued := false
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var turn domain.Turn
+		err := tx.Where("chat_id = ? AND status = ?", chatID, domain.TurnAwaiting).First(&turn).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := tx.Model(&domain.UserMessage{}).Where("id = ?", messageID).Update("turn_id", turn.ID).Error; err != nil {
+			return err
+		}
+		pending := tx.Where("turn_id = ? AND status = ?", turn.ID, domain.ApprovalPending)
+		if err := decide(tx, pending, false, "the user replied instead: "+text); err != nil {
+			return err
+		}
+		continued, err = queueIfDecided(tx, turn.ID)
+		return err
+	})
+	return continued, err
+}
+
+func decide(tx *gorm.DB, approvals *gorm.DB, allow bool, reason string) error {
+	status := domain.ApprovalDenied
+	if allow {
+		status = domain.ApprovalAllowed
+	}
+	return approvals.Model(&domain.ToolApproval{}).Updates(map[string]any{
+		"status":     status,
+		"decided_by": "user",
+		"reason":     reason,
+		"decided_at": time.Now().UTC(),
+	}).Error
+}
+
+func queueIfDecided(tx *gorm.DB, turnID string) (bool, error) {
+	var pending int64
+	if err := tx.Model(&domain.ToolApproval{}).Where("turn_id = ? AND status = ?", turnID, domain.ApprovalPending).Count(&pending).Error; err != nil {
+		return false, err
+	}
+	if pending > 0 {
+		return false, nil
+	}
+	res := tx.Model(&domain.Turn{}).Where("id = ? AND status = ?", turnID, domain.TurnAwaiting).Update("status", domain.TurnPending)
+	return res.RowsAffected > 0, res.Error
+}
+
+// ResumeDecision is the user's answer to a paused call.
+type ResumeDecision struct {
+	Allow  bool
+	Reason string
+}
+
+// ResumeDecisions returns the answers a paused turn resumes with, by Eino
+// interrupt ID, and marks them used.
+func (s *Store) ResumeDecisions(ctx context.Context, turnID string) (map[string]ResumeDecision, error) {
+	out := map[string]ResumeDecision{}
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var approvals []domain.ToolApproval
+		if err := tx.Where("turn_id = ? AND interrupt_id <> '' AND status <> ?", turnID, domain.ApprovalPending).
+			Find(&approvals).Error; err != nil {
+			return err
+		}
+		for _, a := range approvals {
+			out[a.InterruptID] = ResumeDecision{Allow: a.Status == domain.ApprovalAllowed, Reason: a.Reason}
+		}
+		return tx.Model(&domain.ToolApproval{}).Where("turn_id = ? AND interrupt_id <> ''", turnID).
+			Update("interrupt_id", "").Error
+	})
+	return out, err
+}
+
+func (s *Store) TurnApprovals(ctx context.Context, turnID string) ([]domain.ToolApproval, error) {
+	var approvals []domain.ToolApproval
+	err := s.db.WithContext(ctx).Where("turn_id = ?", turnID).Order("created_at, id").Find(&approvals).Error
+	return approvals, err
+}
+
+// PendingApprovals returns the chat's approvals waiting for the user.
+func (s *Store) PendingApprovals(ctx context.Context, chatID string) ([]domain.ToolApproval, error) {
+	var approvals []domain.ToolApproval
+	err := s.db.WithContext(ctx).Where("chat_id = ? AND status = ?", chatID, domain.ApprovalPending).
+		Order("created_at, id").Find(&approvals).Error
+	return approvals, err
+}
+
+func (s *Store) AddRule(ctx context.Context, rule domain.ToolRule) error {
+	rule.CreatedAt = time.Now().UTC()
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&rule).Error
+}
+
+func (s *Store) ChatRules(ctx context.Context, chatID string) ([]domain.ToolRule, error) {
+	var rules []domain.ToolRule
+	err := s.db.WithContext(ctx).Where("chat_id = ?", chatID).Order("created_at").Find(&rules).Error
+	return rules, err
+}
+
+func (s *Store) DeleteRule(ctx context.Context, chatID, tool, arguments string) error {
+	return s.db.WithContext(ctx).Where("chat_id = ? AND tool = ? AND arguments = ?", chatID, tool, arguments).
+		Delete(&domain.ToolRule{}).Error
+}
+
+// Checkpoints stores Eino checkpoints of paused turns, keyed by turn ID.
+type Checkpoints struct {
+	store *Store
+}
+
+func (s *Store) Checkpoints() *Checkpoints {
+	return &Checkpoints{store: s}
+}
+
+func (c *Checkpoints) Set(ctx context.Context, key string, value []byte) error {
+	cp := domain.TurnCheckpoint{TurnID: key, Data: value, UpdatedAt: time.Now().UTC()}
+	return c.store.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "turn_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"data", "updated_at"}),
+	}).Create(&cp).Error
+}
+
+func (c *Checkpoints) Get(ctx context.Context, key string) ([]byte, bool, error) {
+	var cp domain.TurnCheckpoint
+	err := c.store.db.WithContext(ctx).First(&cp, "turn_id = ?", key).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, false, nil
+	}
+	return cp.Data, err == nil, err
+}
+
+func (c *Checkpoints) Delete(ctx context.Context, key string) error {
+	return c.store.db.WithContext(ctx).Delete(&domain.TurnCheckpoint{}, "turn_id = ?", key).Error
+}
+
+func (c *Checkpoints) Has(ctx context.Context, key string) (bool, error) {
+	var n int64
+	err := c.store.db.WithContext(ctx).Model(&domain.TurnCheckpoint{}).Where("turn_id = ?", key).Count(&n).Error
+	return n > 0, err
+}
+
+func (s *Store) GetApproval(ctx context.Context, chatID, approvalID string) (domain.ToolApproval, error) {
+	var a domain.ToolApproval
+	err := s.db.WithContext(ctx).First(&a, "id = ? AND chat_id = ?", approvalID, chatID).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return a, ErrApprovalNotPending
+	}
+	return a, err
 }

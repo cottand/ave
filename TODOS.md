@@ -33,7 +33,16 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
 - **Checkpoints**: `checkpoint` / `restore` tools (Sprites checkpoints capture the filesystem in about a second).
 - **Background processes**: a tool to start long-running jobs or services and check on them.
 - **Lifecycle**: delete a chat's Sprite with the chat; clean up Sprites idle for a long time.
-- **Approval**: optionally confirm commands in the chat via Eino interrupt/resume.
+- **Approval follow-ups**:
+  - command-prefix rules (e.g. always allow `npm test`);
+  - deny rules;
+  - per-user or global rules;
+  - approval notifications outside the chat;
+  - classifier context beyond the current turn's request (recent tool results);
+  - tuning the dangerous-pattern list.
+- **Cheaper safety classifier**: auto mode currently asks a Claude model (an extra CLI or API call per non-read-only
+  tool call, a few seconds each). Explore something like Jev, a small dedicated safety classifier, instead, to save the
+  latency and the Anthropic usage. Keep the current fallback: any doubt, error or timeout asks the user.
 - **More backends**: Docker/Podman (keyless dev), local VMs.
 - **Network policy and URLs**: restrict a Sprite's egress; expose its HTTP services in the UI.
 

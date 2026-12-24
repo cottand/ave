@@ -17,6 +17,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/cottand/ave/internal/agent"
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/guard"
 	"github.com/cottand/ave/internal/sandbox"
 	"github.com/cottand/ave/internal/store"
 )
@@ -27,6 +28,9 @@ type Options struct {
 	Bot     domain.Bot
 	Hub     *Hub
 	Timeout time.Duration
+	// Checkpoints holds turns paused for approvals; nil when the agent never
+	// asks.
+	Checkpoints *store.Checkpoints
 }
 
 type Runner struct {
@@ -128,13 +132,26 @@ func (r *Runner) runNext(chatID string) bool {
 	r.opts.Hub.Publish(chatID)
 	defer r.opts.Hub.Publish(chatID)
 
-	res, err := r.reply(chatID, agent.Choice{Model: choice.Model, Effort: choice.Effort})
-	var out store.TurnOutput
-	if err == nil {
-		out, err = toOutput(res)
-	}
+	res, err := r.reply(turn, agent.Choice{Model: choice.Model, Effort: choice.Effort})
 	// Persist the outcome even when the runner is shutting down.
 	saveCtx := context.WithoutCancel(r.ctx)
+	if err == nil && res.Interrupted != nil {
+		if err := r.pause(saveCtx, turn, res); err != nil {
+			log.Error("pausing turn", "err", err)
+			return false
+		}
+		log.Info("turn awaiting approval", "approvals", len(res.Interrupted.Approvals))
+		return true
+	}
+	var out store.TurnOutput
+	if err == nil {
+		out, err = r.output(saveCtx, turn.ID, res)
+	}
+	if r.opts.Checkpoints != nil {
+		if err := r.opts.Checkpoints.Delete(saveCtx, turn.ID); err != nil {
+			log.Warn("deleting checkpoint", "err", err)
+		}
+	}
 	if err != nil {
 		if r.ctx.Err() != nil {
 			err = errors.New("interrupted by server shutdown")
@@ -155,18 +172,124 @@ func (r *Runner) runNext(chatID string) bool {
 	return true
 }
 
-func (r *Runner) reply(chatID string, choice agent.Choice) (agent.Result, error) {
+// reply runs a turn, resuming it from its checkpoint when it was paused for
+// approvals.
+func (r *Runner) reply(turn *domain.Turn, choice agent.Choice) (agent.Result, error) {
+	chatID := turn.ChatID
 	msgs, err := r.opts.Store.ChatMessages(r.ctx, chatID)
 	if err != nil {
 		return agent.Result{}, fmt.Errorf("loading messages: %w", err)
 	}
+	run, err := r.policy(turn, msgs)
+	if err != nil {
+		return agent.Result{}, err
+	}
+	ctx, cancel := context.WithTimeout(guard.WithRun(sandbox.WithChat(r.ctx, chatID), run), r.opts.Timeout)
+	defer cancel()
+
+	if r.opts.Checkpoints != nil {
+		paused, err := r.opts.Checkpoints.Has(ctx, turn.ID)
+		if err != nil {
+			return agent.Result{}, err
+		}
+		if paused {
+			return r.resume(ctx, turn, choice)
+		}
+	}
+
 	turnMsgs, err := r.opts.Store.TurnMessages(r.ctx, chatID)
 	if err != nil {
 		return agent.Result{}, fmt.Errorf("loading turn messages: %w", err)
 	}
-	ctx, cancel := context.WithTimeout(sandbox.WithChat(r.ctx, chatID), r.opts.Timeout)
-	defer cancel()
-	return r.opts.Agent.Reply(ctx, Transcript(msgs, turnMsgs), choice)
+	return r.opts.Agent.Reply(ctx, Transcript(msgs, turnMsgs), choice, turn.ID)
+}
+
+func (r *Runner) resume(ctx context.Context, turn *domain.Turn, choice agent.Choice) (agent.Result, error) {
+	decisions, err := r.opts.Store.ResumeDecisions(ctx, turn.ID)
+	if err != nil {
+		return agent.Result{}, fmt.Errorf("loading decisions: %w", err)
+	}
+	var prior []*schema.AgenticMessage
+	if turn.Messages != "" {
+		if err := json.Unmarshal([]byte(turn.Messages), &prior); err != nil {
+			return agent.Result{}, fmt.Errorf("decoding paused messages: %w", err)
+		}
+	}
+	targets := make(map[string]guard.Decision, len(decisions))
+	for interruptID, d := range decisions {
+		targets[interruptID] = guard.Decision{Allow: d.Allow, Reason: d.Reason}
+	}
+	return r.opts.Agent.Resume(ctx, turn.ID, choice, targets, prior)
+}
+
+// policy is what the turn's tool calls are checked against: the chat's mode
+// and rules, and the request the turn answers.
+func (r *Runner) policy(turn *domain.Turn, msgs []store.Message) (guard.Run, error) {
+	settings, err := r.opts.Store.ChatSettings(r.ctx, turn.ChatID)
+	if err != nil {
+		return guard.Run{}, fmt.Errorf("loading settings: %w", err)
+	}
+	mode, ok := guard.ParseMode(settings[guard.ModeSetting])
+	if !ok {
+		mode = guard.DefaultMode
+	}
+	rules, err := r.opts.Store.ChatRules(r.ctx, turn.ChatID)
+	if err != nil {
+		return guard.Run{}, fmt.Errorf("loading rules: %w", err)
+	}
+	var request []string
+	for _, m := range msgs {
+		if m.User != nil && m.TurnID == turn.ID {
+			request = append(request, m.Text)
+		}
+	}
+	return guard.Run{
+		ChatID:  turn.ChatID,
+		TurnID:  turn.ID,
+		Mode:    mode,
+		Rules:   guard.Rules(rules),
+		Request: strings.Join(request, "\n\n"),
+	}, nil
+}
+
+func (r *Runner) pause(ctx context.Context, turn *domain.Turn, res agent.Result) error {
+	messages, err := json.Marshal(res.Messages)
+	if err != nil {
+		return err
+	}
+	interrupts := make(map[string]string, len(res.Interrupted.Approvals))
+	for interruptID, approvalID := range res.Interrupted.Approvals {
+		interrupts[approvalID] = interruptID
+	}
+	return r.opts.Store.PauseTurn(ctx, turn, string(messages), interrupts)
+}
+
+// output adds each step's approval to the turn's result.
+func (r *Runner) output(ctx context.Context, turnID string, res agent.Result) (store.TurnOutput, error) {
+	out, err := toOutput(res)
+	if err != nil {
+		return out, err
+	}
+	approvals, err := r.opts.Store.TurnApprovals(ctx, turnID)
+	if err != nil {
+		return out, err
+	}
+	byCall := map[string]domain.ToolApproval{}
+	for _, a := range approvals {
+		byCall[a.CallID] = a
+	}
+	for i, st := range res.Steps {
+		a, ok := byCall[st.CallID]
+		if !ok {
+			continue
+		}
+		out.Steps[i].Approval = a.DecidedBy
+		if a.Status == domain.ApprovalDenied {
+			out.Steps[i].Approval = "denied"
+		}
+		out.Steps[i].ApprovalReason = a.Reason
+	}
+	return out, nil
 }
 
 // Transcript builds the agent's input for a chat's history (oldest first).

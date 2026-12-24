@@ -14,6 +14,7 @@ const (
 	UserMessageIDName = "usermsg"
 	BotMessageIDName  = "botmsg"
 	TurnIDName        = "turn"
+	ApprovalIDName    = "approval"
 )
 
 type TurnStatus string
@@ -24,6 +25,8 @@ const (
 	TurnSucceeded  TurnStatus = "succeeded"
 	TurnFailed     TurnStatus = "failed"
 	TurnSuperseded TurnStatus = "superseded"
+	// TurnAwaiting is a turn paused until the user answers its approvals.
+	TurnAwaiting TurnStatus = "awaiting"
 )
 
 type Chat struct {
@@ -73,6 +76,10 @@ type BotMessage struct {
 type Step struct {
 	Tool  string `json:"tool"`
 	Label string `json:"label"`
+	// Approval is who allowed the call (mode, rule, classifier, user), or
+	// "denied"; ApprovalReason says why.
+	Approval       string `json:"approval,omitempty"`
+	ApprovalReason string `json:"approvalReason,omitempty"`
 }
 
 type Citation struct {
@@ -129,4 +136,49 @@ type ChatSetting struct {
 	UpdatedAt time.Time
 }
 
-func (ChatSetting) TableName() string { return "chat_setting" }
+type ApprovalStatus string
+
+const (
+	ApprovalPending ApprovalStatus = "pending"
+	ApprovalAllowed ApprovalStatus = "allowed"
+	ApprovalDenied  ApprovalStatus = "denied"
+)
+
+// ToolApproval is a decision about one tool call: made automatically (by the
+// mode, a rule, a pattern or the classifier) or by the user.
+type ToolApproval struct {
+	ID     string `gorm:"primaryKey;size:64"`
+	ChatID string `gorm:"size:64;not null;index"`
+	Chat   Chat
+	TurnID string `gorm:"size:64;not null;index"`
+	CallID string `gorm:"size:255;not null"`
+	// InterruptID is Eino's id for the paused call, used to resume it.
+	InterruptID string         `gorm:"size:512;not null;default:''"`
+	Tool        string         `gorm:"size:64;not null"`
+	Arguments   string         `gorm:"type:text;not null"`
+	Status      ApprovalStatus `gorm:"size:16;not null;index"`
+	// DecidedBy is user, mode, rule, pattern or classifier.
+	DecidedBy string `gorm:"size:16;not null;default:''"`
+	Reason    string `gorm:"type:text;not null;default:''"`
+	CreatedAt time.Time
+	DecidedAt *time.Time
+}
+
+// ToolRule always allows a tool in a chat: every call, or only calls with
+// exactly these (normalized) arguments.
+type ToolRule struct {
+	ChatID    string `gorm:"primaryKey;size:64"`
+	Chat      Chat
+	Tool      string `gorm:"primaryKey;size:64"`
+	Arguments string `gorm:"primaryKey;type:text"`
+	CreatedAt time.Time
+}
+
+// TurnCheckpoint is Eino's saved state of a turn paused for approvals.
+type TurnCheckpoint struct {
+	TurnID    string `gorm:"primaryKey;size:64"`
+	Data      []byte `gorm:"not null"`
+	UpdatedAt time.Time
+}
+
+func (m *ToolApproval) BeforeCreate(*gorm.DB) error { setID(&m.ID, ApprovalIDName); return nil }

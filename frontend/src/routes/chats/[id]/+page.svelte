@@ -9,7 +9,8 @@
 	import WrenchIcon from '@lucide/svelte/icons/wrench';
 	import MessageCircleDashedIcon from '@lucide/svelte/icons/message-circle-dashed';
 	import { invalidate } from '$app/navigation';
-	import { post, type Citation, type Step, type Turn } from '#lib/api.ts';
+	import XIcon from '@lucide/svelte/icons/x';
+	import { del, post, type Citation, type Rule, type Step, type Turn } from '#lib/api.ts';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
@@ -18,6 +19,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Trace from '#lib/components/ui/trace/index.js';
 	import Markdown from '#lib/components/markdown/markdown.svelte';
+	import ApprovalCard from './approval-card.svelte';
 	import Composer from './composer.svelte';
 	import type { PageProps } from './$types';
 
@@ -47,6 +49,14 @@
 		}
 	}
 
+	async function removeRule(rule: Rule) {
+		try {
+			await del(`/api/chats/${chatId}/rules`, rule);
+		} finally {
+			await invalidate('app:chat');
+		}
+	}
+
 	function sourceLabel(citation: Citation) {
 		return citation.title || new URL(citation.url).hostname;
 	}
@@ -69,7 +79,7 @@
 						<WrenchIcon />
 					{/if}
 				</Trace.Icon>
-				<Trace.Title class="min-w-0 truncate">
+				<Trace.Title class="min-w-0 truncate" title={step.approvalReason}>
 					{#if step.tool === 'web_search'}
 						Searched “{step.label}”
 					{:else if step.tool === 'shell'}
@@ -82,6 +92,13 @@
 						Edited <code class="font-mono text-xs">{step.label}</code>
 					{:else}
 						{step.tool}: {step.label}
+					{/if}
+					{#if step.approval === 'denied'}
+						<span class="text-destructive ms-1 text-xs">denied</span>
+					{:else if step.approval === 'classifier' || step.approval === 'rule' || step.approval === 'user'}
+						<span class="text-muted-foreground ms-1 text-xs">
+							{step.approval === 'classifier' ? 'auto-approved' : step.approval === 'rule' ? 'allowed by rule' : 'approved'}
+						</span>
 					{/if}
 				</Trace.Title>
 			</Trace.Line>
@@ -130,6 +147,26 @@
 		<div class="flex flex-col gap-1 px-8 pt-8">
 			<div class="font-medium">Chat</div>
 			<div class="text-muted-foreground font-mono text-xs">{data.chatId}</div>
+			{#if data.rules.length > 0}
+				<div class="text-muted-foreground flex flex-wrap items-center gap-1.5 pt-1 text-xs">
+					Always allowed here:
+					{#each data.rules as rule (rule.tool + rule.arguments)}
+						<span class="border-border inline-flex items-center gap-1 rounded-full border py-0.5 ps-2 pe-1">
+							<code class="max-w-64 truncate font-mono" title={rule.arguments || undefined}>
+								{rule.tool}{rule.arguments ? ` ${rule.arguments}` : ''}
+							</code>
+							<button
+								type="button"
+								class="hover:text-foreground rounded-full p-0.5"
+								aria-label={`Stop always allowing ${rule.tool}`}
+								onclick={() => removeRule(rule)}
+							>
+								<XIcon class="size-3" />
+							</button>
+						</span>
+					{/each}
+				</div>
+			{/if}
 		</div>
 		<div class="min-h-0 flex-1">
 			{#if data.messages.length === 0}
@@ -186,7 +223,13 @@
 								<MessageScroller.Item messageId={turn.id}>
 									<Message.Root>
 										<Message.Content>
-											{#if turn.status === 'failed'}
+											{#if turn.status === 'awaiting'}
+												<div class="flex flex-col gap-3">
+													{#each turn.approvals ?? [] as approval (approval.id)}
+														<ApprovalCard chatId={data.chatId} {approval} />
+													{/each}
+												</div>
+											{:else if turn.status === 'failed'}
 												<Trace.Root>
 													<Trace.Line status="error">
 														<Trace.Icon>
@@ -225,7 +268,12 @@
 			{/if}
 		</div>
 		<div class="px-8 pb-8">
-			<Composer chatId={data.chatId} catalog={data.catalog} settings={data.settings} />
+			<Composer
+				chatId={data.chatId}
+				catalog={data.catalog}
+				settings={data.settings}
+				awaiting={data.turns.some((t) => t.status === 'awaiting')}
+			/>
 		</div>
 	</div>
 </MessageScroller.Provider>

@@ -19,6 +19,9 @@ export type Catalog = {
 	kind: string;
 	modelSetting: string;
 	effortSetting: string;
+	modeSetting: string;
+	modes: ApprovalMode[];
+	defaultMode: ApprovalMode;
 	models: { id: string; label: string }[];
 	defaultModel: string;
 	efforts: string[] | null;
@@ -28,6 +31,8 @@ export type Catalog = {
 export type Step = {
 	tool: string;
 	label: string;
+	approval?: string;
+	approvalReason?: string;
 };
 
 export type Citation = {
@@ -38,9 +43,25 @@ export type Citation = {
 
 export type Turn = {
 	id: string;
-	status: 'pending' | 'running' | 'failed';
+	status: 'pending' | 'running' | 'failed' | 'awaiting';
 	error?: string;
 	createdAt: string;
+	approvals?: Approval[];
+};
+
+export type Approval = {
+	id: string;
+	tool: string;
+	arguments: string;
+	by: string;
+	reason: string;
+};
+
+export type ApprovalMode = 'ask' | 'auto' | 'yolo';
+
+export type Rule = {
+	tool: string;
+	arguments: string;
 };
 
 export async function getJSON<T>(fetch: typeof globalThis.fetch, url: string): Promise<T> {
@@ -54,6 +75,18 @@ export async function getJSON<T>(fetch: typeof globalThis.fetch, url: string): P
 export async function postJSON<T>(url: string, body: unknown): Promise<T> {
 	const res = await post(url, body);
 	return res.json();
+}
+
+export async function del(url: string, body: unknown): Promise<void> {
+	const res = await fetch(url, {
+		method: 'DELETE',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(body)
+	});
+	if (!res.ok) {
+		const { error } = await res.json().catch(() => ({ error: res.statusText }));
+		throw new Error(error);
+	}
 }
 
 export async function putJSON(url: string, body: unknown): Promise<void> {

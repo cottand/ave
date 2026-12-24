@@ -20,6 +20,7 @@ import (
 	"github.com/cottand/ave/internal/agent/models/fake"
 	"github.com/cottand/ave/internal/agent/tools"
 	"github.com/cottand/ave/internal/config"
+	"github.com/cottand/ave/internal/guard"
 	"github.com/cottand/ave/internal/sandbox/sprites"
 	"github.com/cottand/ave/internal/server"
 	"github.com/cottand/ave/internal/store"
@@ -60,7 +61,7 @@ var serveCmd = &cobra.Command{
 		}
 		slog.Info("database ready", "path", cfg.Database.Path, "chat", chat.ID, "user", user.ID)
 
-		ag, err := newAgent(ctx, cfg)
+		ag, err := newAgent(ctx, cfg, st)
 		if err != nil {
 			return err
 		}
@@ -73,11 +74,12 @@ var serveCmd = &cobra.Command{
 
 		hub := turns.NewHub()
 		runner := turns.New(turns.Options{
-			Store:   st,
-			Agent:   ag,
-			Bot:     bot,
-			Hub:     hub,
-			Timeout: cfg.Agent.Timeout,
+			Store:       st,
+			Agent:       ag,
+			Bot:         bot,
+			Hub:         hub,
+			Timeout:     cfg.Agent.Timeout,
+			Checkpoints: st.Checkpoints(),
 		})
 		if err := runner.Start(ctx); err != nil {
 			return fmt.Errorf("starting turn runner: %w", err)
@@ -112,7 +114,7 @@ var serveCmd = &cobra.Command{
 	},
 }
 
-func newAgent(ctx context.Context, cfg config.Config) (*agent.Agent, error) {
+func newAgent(ctx context.Context, cfg config.Config, st *store.Store) (*agent.Agent, error) {
 	var (
 		m    model.AgenticModel
 		info agent.Info
@@ -164,9 +166,15 @@ func newAgent(ctx context.Context, cfg config.Config) (*agent.Agent, error) {
 		return nil, fmt.Errorf("unknown sandbox.kind %q (want none or sprites)", cfg.Sandbox.Kind)
 	}
 
+	var classifier *guard.Classifier
+	if cfg.Agent.Kind != "fake" {
+		classifier = &guard.Classifier{Model: m, ModelName: catalog.ModelName(cfg.Tools.Approval.ClassifierModel)}
+	}
 	return agent.New(ctx, agent.Options{
 		Info:          info,
 		Catalog:       catalog,
+		Approver:      &guard.Service{Store: st, Classifier: classifier},
+		Checkpoints:   st.Checkpoints(),
 		Model:         m,
 		Tools:         agentTools,
 		SystemPrompt:  prompt,

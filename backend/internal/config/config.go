@@ -86,6 +86,12 @@ type Sprites struct {
 
 type Tools struct {
 	WebSearch WebSearch `mapstructure:"web_search"`
+	Approval  Approval  `mapstructure:"approval"`
+}
+
+type Approval struct {
+	// ClassifierModel is the catalog model auto mode uses to judge calls.
+	ClassifierModel string `mapstructure:"classifier_model"`
 }
 
 type WebSearch struct {
@@ -121,6 +127,7 @@ func New() *viper.Viper {
 	v.SetDefault("agent.max_iterations", 40)
 
 	v.SetDefault("tools.web_search.max_results", 5)
+	v.SetDefault("tools.approval.classifier_model", "haiku-5-5")
 
 	v.SetDefault("sandbox.kind", "none")
 	v.SetDefault("sandbox.sprites.token", "")

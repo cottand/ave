@@ -65,7 +65,7 @@ func TestReplyRunsToolLoop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := a.Reply(t.Context(), []*schema.AgenticMessage{agent.UserMessage("what's new in go?")}, agent.Choice{})
+	res, err := a.Reply(t.Context(), []*schema.AgenticMessage{agent.UserMessage("what's new in go?")}, agent.Choice{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestReplyRunsToolLoop(t *testing.T) {
 	if res.Text != "Go 1.27 is out ([notes](https://go.dev/doc/go1.27))." {
 		t.Fatalf("text = %q", res.Text)
 	}
-	if want := []agent.Step{{Tool: tools.WebSearchName, Label: "go release"}}; !reflect.DeepEqual(res.Steps, want) {
+	if want := []agent.Step{{CallID: "call_1", Tool: tools.WebSearchName, Label: "go release"}}; !reflect.DeepEqual(res.Steps, want) {
 		t.Fatalf("steps = %+v", res.Steps)
 	}
 	if want := []agent.Citation{{URL: "https://go.dev/doc/go1.27", Title: "Go 1.27 Release Notes"}}; !reflect.DeepEqual(res.Citations, want) {
@@ -115,7 +115,7 @@ func TestReplyReturnsModelError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = a.Reply(t.Context(), []*schema.AgenticMessage{agent.UserMessage("hi")}, agent.Choice{})
+	_, err = a.Reply(t.Context(), []*schema.AgenticMessage{agent.UserMessage("hi")}, agent.Choice{}, "")
 	if err == nil || err.Error() != "boom" {
 		t.Fatalf("expected the model error without Eino tags, got %q", err)
 	}
@@ -137,14 +137,14 @@ func TestReplyRunsShellInChatSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := a.Reply(sandbox.WithChat(t.Context(), "chat_1"), []*schema.AgenticMessage{agent.UserMessage("compute")}, agent.Choice{})
+	res, err := a.Reply(sandbox.WithChat(t.Context(), "chat_1"), []*schema.AgenticMessage{agent.UserMessage("compute")}, agent.Choice{}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(res.Text, "exit code: 0\n42") {
 		t.Fatalf("shell output didn't reach the model: %q", res.Text)
 	}
-	if want := []agent.Step{{Tool: tools.ShellName, Label: "echo $((6*7))"}}; !reflect.DeepEqual(res.Steps, want) {
+	if want := []agent.Step{{CallID: "call_1", Tool: tools.ShellName, Label: "echo $((6*7))"}}; !reflect.DeepEqual(res.Steps, want) {
 		t.Fatalf("steps = %+v", res.Steps)
 	}
 }
@@ -164,7 +164,7 @@ func TestToolErrorsReachTheModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := a.Reply(sandbox.WithChat(t.Context(), "chat_1"), []*schema.AgenticMessage{agent.UserMessage("read it")}, agent.Choice{})
+	res, err := a.Reply(sandbox.WithChat(t.Context(), "chat_1"), []*schema.AgenticMessage{agent.UserMessage("read it")}, agent.Choice{}, "")
 	if err != nil {
 		t.Fatalf("a failing tool must not fail the turn: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestReplyPassesChoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.Reply(t.Context(), []*schema.AgenticMessage{agent.UserMessage("hi")}, agent.Choice{Model: "opus-5-6", Effort: "low"}); err != nil {
+	if _, err := a.Reply(t.Context(), []*schema.AgenticMessage{agent.UserMessage("hi")}, agent.Choice{Model: "opus-5-6", Effort: "low"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := model.Choices(); !reflect.DeepEqual(got, []agent.Choice{{Model: "claude-opus-5-6", Effort: "low"}}) {

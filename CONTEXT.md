@@ -63,9 +63,24 @@
   resumes. The transcript groups messages by turn, so a reply follows the messages it answered.
 - **Model and effort**: each agent kind has a catalog (`GET /api/agent`) of versioned models (`opus-5-6` → called as
   `claude-opus-5-6`) and effort levels. A user message stores the model and effort it was sent with; a turn uses the
-  newest message's choice. The pickers' current selection is saved per chat in `chat_setting`, keyed on
+  newest message's choice. The pickers' current selection is saved per chat in `chat_settings`, keyed on
   `(chat_id, setting_key)`, with dotted keys: `model.selected` = `<kind>/<model id>`, and
   `models.<kind>.effort.selected` for the effort.
+- **Guardrails** (`internal/guard`): every tool is wrapped by a gate. The chat setting `tools.approval.mode` is `ask`
+  (the default), `auto` or `yolo`. Decision order:
+  1. YOLO allows everything.
+  2. Read-only tools (`web_search`, `read_file`) and the chat's "always allow" rules (`tool_rules`: a whole tool, or an
+     exact call) pass.
+  3. Ask mode asks.
+  4. Auto mode always asks about a list of dangerous patterns (privilege escalation, `curl | sh`, pushes, remote
+     connections, credentials, writes outside home), and lets a classifier model (`tools.approval.classifier_model`,
+     default Haiku 5.5) judge the rest against the user's request, asking on doubt, error or timeout.
+
+  Asking pauses the run with an Eino interrupt. The checkpoint goes in `turn_checkpoints`, the turn becomes `awaiting`,
+  and the UI shows an approval card. Once every pending call is answered (`POST /api/chats/:id/approvals/:id`), the
+  turn resumes from its checkpoint. A new message while a turn is awaiting denies its pending calls with the message as
+  the reason, and that turn continues. Every decision, automatic or not, is kept in `tool_approvals` and shown on the
+  reply's steps.
 - **Live updates**: `GET /api/chats/:id/events` is an SSE stream of "changed" pings from an in-process hub. The page
   refetches messages and active turns on each ping and renders "Thinking…" and failure rows.
 - **Frontend**: SvelteKit 3 SPA (adapter-static, `ssr = false`). Config lives in `vite.config.ts` (there is no

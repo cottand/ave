@@ -2,15 +2,26 @@
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 	import { useMessageScroller } from '@shadcn-svelte/primitives/message-scroller';
 	import { invalidateAll } from '$app/navigation';
-	import { postJSON, putJSON, type Catalog, type Message } from '#lib/api.ts';
+	import ShieldCogIcon from '@lucide/svelte/icons/shield-cog';
+	import ShieldOffIcon from '@lucide/svelte/icons/shield-off';
+	import ShieldQuestionIcon from '@lucide/svelte/icons/shield-question-mark';
+	import { postJSON, putJSON, type ApprovalMode, type Catalog, type Message } from '#lib/api.ts';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 
 	let {
 		chatId,
 		catalog,
-		settings
-	}: { chatId: string; catalog: Catalog; settings: Record<string, string> } = $props();
+		settings,
+		awaiting
+	}: { chatId: string; catalog: Catalog; settings: Record<string, string>; awaiting: boolean } = $props();
+
+	const modeOptions: { value: ApprovalMode; label: string; icon: typeof ShieldCogIcon }[] = [
+		{ value: 'auto', label: 'Auto', icon: ShieldCogIcon },
+		{ value: 'ask', label: 'Ask', icon: ShieldQuestionIcon },
+		{ value: 'yolo', label: 'Yolo', icon: ShieldOffIcon }
+	];
+	const currentMode = $derived(modeOptions.find((m) => m.value === mode) ?? modeOptions[1]);
 
 	const scroller = useMessageScroller();
 
@@ -27,7 +38,13 @@
 		return saved && (catalog.efforts ?? []).includes(saved) ? saved : catalog.defaultEffort;
 	}
 
+	function savedMode(): ApprovalMode {
+		const saved = settings[catalog.modeSetting] as ApprovalMode | undefined;
+		return saved && catalog.modes.includes(saved) ? saved : catalog.defaultMode;
+	}
+
 	let model = $state(savedModel());
+	let mode = $state(savedMode());
 	let effort = $state(savedEffort());
 	let settingsError = $state('');
 
@@ -83,7 +100,7 @@
 	<InputGroup.Root class="rounded-2xl">
 		<InputGroup.Textarea
 			bind:value={text}
-			placeholder="Write a message…"
+			placeholder={awaiting ? 'Reply to deny the pending request and redirect the agent…' : 'Write a message…'}
 			aria-label="Message"
 			class="min-h-14"
 			maxlength={10000}
@@ -96,6 +113,28 @@
 			}}
 		/>
 		<InputGroup.Addon align="block-end" class="gap-2 pt-1">
+			<Select.Root
+				type="single"
+				bind:value={mode}
+				onValueChange={(m) => save({ [catalog.modeSetting]: m })}
+			>
+				<Select.Trigger
+					size="sm"
+					aria-label="Approval mode"
+					class={['rounded-full', mode === 'yolo' && 'text-destructive border-destructive/40']}
+				>
+					<currentMode.icon />
+					{currentMode.label}
+				</Select.Trigger>
+				<Select.Content>
+					{#each modeOptions as option (option.value)}
+						<Select.Item value={option.value} label={option.label}>
+							<option.icon />
+							{option.label}
+						</Select.Item>
+					{/each}
+				</Select.Content>
+			</Select.Root>
 			<div class="ml-auto flex items-center gap-2">
 				<Select.Root
 					type="single"

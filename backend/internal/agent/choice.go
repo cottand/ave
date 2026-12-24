@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/cloudwego/eino/components/model"
+	"github.com/cottand/ave/internal/guard"
 )
 
 // ModelChoice is a model the user can pick for a message.
@@ -52,6 +53,11 @@ func (c Catalog) ValidateSetting(key, value string) error {
 		}
 		_, err := c.Resolve(Choice{Model: id})
 		return err
+	case guard.ModeSetting:
+		if _, ok := guard.ParseMode(value); !ok {
+			return fmt.Errorf("unknown approval mode %q", value)
+		}
+		return nil
 	case c.EffortSetting():
 		if !slices.Contains(c.Efforts, value) {
 			return fmt.Errorf("unknown effort %q", value)
