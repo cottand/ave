@@ -53,15 +53,10 @@ var serveCmd = &cobra.Command{
 		if err := st.Migrate(ctx); err != nil {
 			return fmt.Errorf("migrating database: %w", err)
 		}
-		chat, err := st.EnsureDefaultChat(ctx)
-		if err != nil {
-			return fmt.Errorf("creating default chat: %w", err)
+		if err := st.AdoptOrphanChats(ctx); err != nil {
+			return fmt.Errorf("adopting chats: %w", err)
 		}
-		user, err := st.EnsureDefaultUser(ctx)
-		if err != nil {
-			return fmt.Errorf("creating default user: %w", err)
-		}
-		slog.Info("database ready", "path", cfg.Database.Path, "chat", chat.ID, "user", user.ID)
+		slog.Info("database ready", "path", cfg.Database.Path)
 
 		agents, err := newAgents(ctx, cfg, st)
 		if err != nil {
@@ -93,7 +88,7 @@ var serveCmd = &cobra.Command{
 
 		srv := &http.Server{
 			Addr:    cfg.Listen.Addr(),
-			Handler: server.New(server.Options{Dev: dev, Store: st, User: user, Turns: runner, Hub: hub, Agents: agents}),
+			Handler: server.New(server.Options{Dev: dev, Store: st, Turns: runner, Hub: hub, Agents: agents}),
 			// Request contexts end on shutdown so long-lived event streams close.
 			BaseContext: func(net.Listener) context.Context { return ctx },
 		}
@@ -255,12 +250,12 @@ func newTools(ctx context.Context, cfg config.Config) ([]tool.BaseTool, string, 
 // claudeModels are the Claude models users can pick, newest first. Both the
 // API and the CLI take these full names.
 var claudeModels = []agent.ModelChoice{
-	{ID: "fable-5-1", Label: "Claude Fable 5.1", Model: "claude-fable-5-1"},
-	{ID: "opus-5-6", Label: "Claude Opus 5.6", Model: "claude-opus-5-6"},
-	{ID: "opus-5-5", Label: "Claude Opus 5.5", Model: "claude-opus-5-5"},
-	{ID: "sonnet-5-6", Label: "Claude Sonnet 5.6", Model: "claude-sonnet-5-6"},
-	{ID: "sonnet-5-5", Label: "Claude Sonnet 5.5", Model: "claude-sonnet-5-5"},
-	{ID: "haiku-5-5", Label: "Claude Haiku 5.5", Model: "claude-haiku-5-5"},
+	{ID: "fable-5-1", Label: "Fable 5.1", Model: "claude-fable-5-1"},
+	{ID: "opus-5-6", Label: "Opus 5.6", Model: "claude-opus-5-6"},
+	{ID: "opus-5-5", Label: "Opus 5.5", Model: "claude-opus-5-5"},
+	{ID: "sonnet-5-6", Label: "Sonnet 5.6", Model: "claude-sonnet-5-6"},
+	{ID: "sonnet-5-5", Label: "Sonnet 5.5", Model: "claude-sonnet-5-5"},
+	{ID: "haiku-5-5", Label: "Haiku 5.5", Model: "claude-haiku-5-5"},
 }
 
 // claudeCatalog offers claudeModels with the configured model as the default,

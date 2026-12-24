@@ -53,3 +53,51 @@ func TestChatSettings(t *testing.T) {
 		t.Fatalf("chats must not share settings: %v", other)
 	}
 }
+
+func TestLogin(t *testing.T) {
+	ctx := t.Context()
+	st, err := Open(config.Database{Path: filepath.Join(t.TempDir(), "ave.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	alice, aliceChat, err := st.Login(ctx, "  Alice ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alice.Name != "Alice" || aliceChat.UserID != alice.ID {
+		t.Fatalf("unexpected login: %+v %+v", alice, aliceChat)
+	}
+	again, againChat, err := st.Login(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.ID != alice.ID || againChat.ID != aliceChat.ID {
+		t.Fatal("logging in again, in any case, must return the same user and chat")
+	}
+	_, bobChat, err := st.Login(ctx, "bob")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bobChat.ID == aliceChat.ID {
+		t.Fatal("a new user must get their own chat")
+	}
+	if _, _, err := st.Login(ctx, "   "); err != ErrInvalidName {
+		t.Fatalf("blank names must be rejected, got %v", err)
+	}
+
+	orphan := domain.Chat{}
+	if err := st.db.Create(&orphan).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := st.AdoptOrphanChats(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetChat(ctx, orphan.ID); got.UserID != alice.ID {
+		t.Fatalf("orphan chats go to the oldest user, got %q", got.UserID)
+	}
+}

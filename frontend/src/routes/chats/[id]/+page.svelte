@@ -8,7 +8,8 @@
 	import TerminalIcon from '@lucide/svelte/icons/terminal';
 	import WrenchIcon from '@lucide/svelte/icons/wrench';
 	import MessageCircleDashedIcon from '@lucide/svelte/icons/message-circle-dashed';
-	import { invalidate } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
+	import { forgetName } from '#lib/session.ts';
 	import XIcon from '@lucide/svelte/icons/x';
 	import { del, post, type Citation, type Rule, type Step, type Turn } from '#lib/api.ts';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
@@ -47,6 +48,11 @@
 			retrying = null;
 			await invalidate('app:chat');
 		}
+	}
+
+	function switchUser() {
+		forgetName();
+		goto('/');
 	}
 
 	async function removeRule(rule: Rule) {
@@ -145,7 +151,17 @@
 <MessageScroller.Provider autoScroll defaultScrollPosition="end">
 	<div class="mx-auto flex h-dvh w-full max-w-3xl flex-col gap-4">
 		<div class="flex flex-col gap-1 px-8 pt-8">
-			<div class="font-medium">Chat</div>
+			<div class="flex items-baseline justify-between gap-4">
+				<div class="font-medium">Chat</div>
+				{#if data.chat.user}
+					<div class="text-muted-foreground text-xs">
+						{data.chat.user.name} ·
+						<button type="button" class="hover:text-foreground underline underline-offset-4" onclick={switchUser}>
+							Switch user
+						</button>
+					</div>
+				{/if}
+			</div>
 			<div class="text-muted-foreground font-mono text-xs">{data.chatId}</div>
 			{#if data.rules.length > 0}
 				<div class="text-muted-foreground flex flex-wrap items-center gap-1.5 pt-1 text-xs">

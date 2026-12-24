@@ -3,6 +3,16 @@ export type Chat = {
 	createdAt: string;
 };
 
+export type Login = {
+	user: { id: string; name: string };
+	chatId: string;
+};
+
+export type ChatDetail = {
+	id: string;
+	user: { id: string; name: string } | null;
+};
+
 export type Message = {
 	id: string;
 	kind: 'user' | 'bot';

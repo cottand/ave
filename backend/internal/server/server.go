@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"path"
@@ -42,7 +43,7 @@ func New(opts Options) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 
-	h := &handlers{store: opts.Store, user: opts.User, turns: opts.Turns, hub: opts.Hub, agents: opts.Agents}
+	h := &handlers{store: opts.Store, turns: opts.Turns, hub: opts.Hub, agents: opts.Agents}
 
 	api := r.Group("/api")
 	api.GET("/health", func(c *gin.Context) {
@@ -61,7 +62,9 @@ func New(opts Options) *gin.Engine {
 		}
 		c.JSON(http.StatusOK, out)
 	})
+	api.POST("/login", h.login)
 	api.GET("/chats", h.listChats)
+	api.GET("/chats/:id", h.getChat)
 	api.GET("/chats/:id/messages", h.chatMessages)
 	api.POST("/chats/:id/messages", h.sendMessage)
 	api.GET("/chats/:id/turns", h.activeTurns)
@@ -82,7 +85,6 @@ func New(opts Options) *gin.Engine {
 
 type handlers struct {
 	store  *store.Store
-	user   domain.User
 	turns  *turns.Runner
 	hub    *turns.Hub
 	agents *agent.Registry
@@ -184,6 +186,63 @@ func (h *handlers) chatMessages(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
+type loginRequest struct {
+	Name string `json:"name"`
+}
+
+type loginJSON struct {
+	User   authorJSON `json:"user"`
+	ChatID string     `json:"chatId"`
+}
+
+// login finds or creates the user by name, and their chat. There are no
+// passwords yet: a name is all it takes.
+func (h *handlers) login(c *gin.Context) {
+	var req loginRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+	user, chat, err := h.store.Login(c, req.Name)
+	if errors.Is(err, store.ErrInvalidName) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	} else if err != nil {
+		internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, loginJSON{User: authorJSON{ID: user.ID, Name: user.Name}, ChatID: chat.ID})
+}
+
+type chatDetailJSON struct {
+	ID   string      `json:"id"`
+	User *authorJSON `json:"user"`
+}
+
+func (h *handlers) getChat(c *gin.Context) {
+	chatID := c.Param("id")
+	if !h.chatExists(c, chatID) {
+		return
+	}
+	out := chatDetailJSON{ID: chatID}
+	if owner, err := h.owner(c, chatID); err == nil {
+		out.User = &authorJSON{ID: owner.ID, Name: owner.Name}
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// owner is the user a chat's messages are sent as.
+func (h *handlers) owner(c *gin.Context, chatID string) (domain.User, error) {
+	chat, err := h.store.GetChat(c, chatID)
+	if err != nil {
+		return domain.User{}, err
+	}
+	if chat.UserID == "" {
+		return domain.User{}, fmt.Errorf("chat %s has no owner", chatID)
+	}
+	return h.store.GetUser(c, chat.UserID)
+}
+
 type sendMessageRequest struct {
 	Text string `json:"text"`
 	// Model is "<kind>/<model id>"; a bare id means the default kind's.
@@ -219,7 +278,12 @@ func (h *handlers) sendMessage(c *gin.Context) {
 		return
 	}
 
-	msg, err := h.store.AddUserMessage(c, chatID, h.user, text, store.Choice{Kind: choice.Kind, Model: choice.Model, Effort: choice.Effort})
+	owner, err := h.owner(c, chatID)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	msg, err := h.store.AddUserMessage(c, chatID, owner, text, store.Choice{Kind: choice.Kind, Model: choice.Model, Effort: choice.Effort})
 	if err != nil {
 		internalError(c, err)
 		return

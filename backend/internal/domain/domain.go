@@ -30,7 +30,9 @@ const (
 )
 
 type Chat struct {
-	ID        string `gorm:"primaryKey;size:64"`
+	ID string `gorm:"primaryKey;size:64"`
+	// UserID owns the chat: they author its user messages.
+	UserID    string `gorm:"size:64;not null;default:'';index"`
 	CreatedAt time.Time
 }
 
@@ -41,7 +43,7 @@ type Bot struct {
 
 type User struct {
 	ID   string `gorm:"primaryKey;size:64"`
-	Name string `gorm:"size:255;not null"`
+	Name string `gorm:"size:255;not null;uniqueIndex"`
 }
 
 type UserMessage struct {

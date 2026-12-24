@@ -83,6 +83,10 @@
   turn resumes from its checkpoint. A new message while a turn is awaiting denies its pending calls with the message as
   the reason, and that turn continues. Every decision, automatic or not, is kept in `tool_approvals` and shown on the
   reply's steps.
+- **Users**: login is a name only, with no password or authentication. `POST /api/login` finds the user
+  (case-insensitively) or creates them, plus their single chat. The browser remembers the name in `localStorage` and
+  logs in again when `/` opens. A chat's messages are authored by its owner (`chats.user_id`). Chats from before owners
+  existed are adopted by the oldest user at startup.
 - **Live updates**: `GET /api/chats/:id/events` is an SSE stream of "changed" pings from an in-process hub. The page
   refetches messages and active turns on each ping and renders "Thinking…" and failure rows.
 - **Frontend**: SvelteKit 3 SPA (adapter-static, `ssr = false`). Config lives in `vite.config.ts` (there is no

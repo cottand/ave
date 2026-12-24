@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cottand/ave/internal/config"
 	"github.com/cottand/ave/internal/domain"
@@ -604,4 +606,54 @@ func (s *Store) GetApproval(ctx context.Context, chatID, approvalID string) (dom
 		return a, ErrApprovalNotPending
 	}
 	return a, err
+}
+
+var ErrInvalidName = errors.New("name must be between 1 and 64 characters")
+
+// Login returns the user with this name, matched case-insensitively, and
+// their chat, creating either if missing. Each user has one chat for now.
+func (s *Store) Login(ctx context.Context, name string) (domain.User, domain.Chat, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 64 {
+		return domain.User{}, domain.Chat{}, ErrInvalidName
+	}
+	var user domain.User
+	var chat domain.Chat
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		err := tx.Where("LOWER(name) = LOWER(?)", name).First(&user).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			user = domain.User{Name: name}
+			err = tx.Create(&user).Error
+		}
+		if err != nil {
+			return err
+		}
+		err = tx.Where("user_id = ?", user.ID).Order("created_at, id").First(&chat).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			chat = domain.Chat{UserID: user.ID}
+			err = tx.Create(&chat).Error
+		}
+		return err
+	})
+	return user, chat, err
+}
+
+// AdoptOrphanChats gives chats created before chats had owners to the oldest
+// user, the one every message was sent as back then.
+func (s *Store) AdoptOrphanChats(ctx context.Context) error {
+	var user domain.User
+	err := s.db.WithContext(ctx).Order("id").First(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.db.WithContext(ctx).Model(&domain.Chat{}).Where("user_id = ''").Update("user_id", user.ID).Error
+}
+
+func (s *Store) GetUser(ctx context.Context, id string) (domain.User, error) {
+	var u domain.User
+	err := s.db.WithContext(ctx).First(&u, "id = ?", id).Error
+	return u, err
 }
