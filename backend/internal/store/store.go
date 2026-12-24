@@ -137,7 +137,7 @@ func (s *Store) ChatMessages(ctx context.Context, chatID string) ([]Message, err
 
 	msgs := make([]Message, 0, len(userMsgs)+len(botMsgs))
 	for _, m := range userMsgs {
-		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &m.User, TurnID: deref(m.TurnID), Choice: Choice{Model: m.Model, Effort: m.Effort}})
+		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &m.User, TurnID: deref(m.TurnID), Choice: Choice{Kind: m.Kind, Model: m.Model, Effort: m.Effort}})
 	}
 	for _, m := range botMsgs {
 		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, Bot: &m.Bot, Citations: m.Citations, Steps: m.Steps, TurnID: m.TurnID})
@@ -150,6 +150,7 @@ func (s *Store) ChatMessages(ctx context.Context, chatID string) ([]Message, err
 
 // Choice is the model and effort a user message asked for.
 type Choice struct {
+	Kind   string
 	Model  string
 	Effort string
 }
@@ -160,6 +161,7 @@ func (s *Store) AddUserMessage(ctx context.Context, chatID string, user domain.U
 		Text:      text,
 		ChatID:    chatID,
 		UserID:    user.ID,
+		Kind:      choice.Kind,
 		Model:     choice.Model,
 		Effort:    choice.Effort,
 	}
@@ -172,9 +174,9 @@ func (s *Store) AddUserMessage(ctx context.Context, chatID string, user domain.U
 // TurnChoice is the choice of the newest message a turn answers.
 func (s *Store) TurnChoice(ctx context.Context, turnID string) (Choice, error) {
 	var m domain.UserMessage
-	err := s.db.WithContext(ctx).Select("model", "effort").
+	err := s.db.WithContext(ctx).Select("kind", "model", "effort").
 		Where("turn_id = ?", turnID).Order("timestamp DESC, id DESC").First(&m).Error
-	return Choice{Model: m.Model, Effort: m.Effort}, err
+	return Choice{Kind: m.Kind, Model: m.Model, Effort: m.Effort}, err
 }
 
 var ErrTurnNotRetryable = errors.New("turn is not failed")

@@ -65,7 +65,11 @@ func setup(t *testing.T, fn reply) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := New(Options{Store: st, Agent: ag, Bot: bot, Hub: NewHub(), Timeout: time.Minute})
+	agents, err := agent.NewRegistry(ag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(Options{Store: st, Agents: agents, Bots: map[string]domain.Bot{ag.Info().Kind: bot}, Hub: NewHub(), Timeout: time.Minute})
 	return &fixture{st: st, chat: chat, user: user, runner: r, model: model}
 }
 
@@ -284,5 +288,62 @@ func TestTurnUsesNewestMessagesChoice(t *testing.T) {
 	}
 	if turn.Model != "claude-opus-5-6" {
 		t.Fatalf("turn.Model = %q", turn.Model)
+	}
+}
+
+func TestTurnUsesMessagesAgentKind(t *testing.T) {
+	ctx := t.Context()
+	st, err := store.Open(config.Database{Path: filepath.Join(t.TempDir(), "ave.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	chat, _ := st.EnsureDefaultChat(ctx)
+	user, _ := st.EnsureDefaultUser(ctx)
+	bot, _ := st.EnsureBot(ctx, "Bot")
+
+	models := map[string]*fake.Scripted{}
+	var list []*agent.Agent
+	for _, kind := range []string{"first", "second"} {
+		m := &fake.Scripted{Reply: func(int, []*schema.AgenticMessage) (*schema.AgenticMessage, error) {
+			return agent.AssistantMessage("from " + kind), nil
+		}}
+		models[kind] = m
+		a, err := agent.New(ctx, agent.Options{
+			Info:    agent.Info{Kind: kind, BotName: "Bot"},
+			Catalog: agent.Catalog{Kind: kind, Models: []agent.ModelChoice{{ID: "m", Model: "m-" + kind}}, DefaultModel: "m"},
+			Model:   m, MaxIterations: 5,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		list = append(list, a)
+	}
+	agents, err := agent.NewRegistry(list...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(Options{Store: st, Agents: agents, Bots: map[string]domain.Bot{"first": bot, "second": bot}, Hub: NewHub(), Timeout: time.Minute})
+	if err := r.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	send := func(kind string) string {
+		if _, err := st.AddUserMessage(ctx, chat.ID, user, "hi", store.Choice{Kind: kind, Model: "m"}); err != nil {
+			t.Fatal(err)
+		}
+		r.Kick(chat.ID)
+		r.Wait()
+		msgs, _ := st.ChatMessages(ctx, chat.ID)
+		return msgs[len(msgs)-1].Text
+	}
+	if got := send("second"); got != "from second" {
+		t.Fatalf("the message's kind should answer, got %q", got)
+	}
+	if got := send("gone"); got != "from first" {
+		t.Fatalf("an unavailable kind should fall back to the default, got %q", got)
 	}
 }

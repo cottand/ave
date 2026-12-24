@@ -269,7 +269,9 @@ func (m *Model) env(baseURL string, maxTokens int) []string {
 	for k, v := range stepEnv {
 		env = append(env, k+"="+v)
 	}
-	env = append(env, "ANTHROPIC_BASE_URL="+baseURL)
+	if baseURL != "" {
+		env = append(env, "ANTHROPIC_BASE_URL="+baseURL)
+	}
 	if m.cfg.OAuthToken != "" {
 		env = append(env, "CLAUDE_CODE_OAUTH_TOKEN="+m.cfg.OAuthToken)
 	}

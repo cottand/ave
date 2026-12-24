@@ -62,7 +62,11 @@ func approvalSetup(t *testing.T, mode guard.Mode) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := New(Options{Store: st, Agent: ag, Bot: bot, Hub: NewHub(), Timeout: time.Minute, Checkpoints: checkpoints})
+	agents, err := agent.NewRegistry(ag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(Options{Store: st, Agents: agents, Bots: map[string]domain.Bot{ag.Info().Kind: bot}, Hub: NewHub(), Timeout: time.Minute, Checkpoints: checkpoints})
 	return &fixture{st: st, chat: chat, user: user, runner: r, model: model}
 }
 

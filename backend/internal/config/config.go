@@ -36,14 +36,21 @@ func (d Database) DSN() string {
 }
 
 type Agent struct {
-	// Kind selects the adapter: "claude", "claude-cli" or "fake".
-	Kind         string        `mapstructure:"kind"`
+	// DefaultKind is the agent kind for chats that haven't picked a model. When
+	// empty, the first available of claude-cli, claude and fake.
+	DefaultKind  string        `mapstructure:"default_kind"`
 	SystemPrompt string        `mapstructure:"system_prompt"`
 	Timeout      time.Duration `mapstructure:"timeout"`
 	// MaxIterations bounds the model calls in one turn's tool loop.
 	MaxIterations int       `mapstructure:"max_iterations"`
 	Claude        Claude    `mapstructure:"claude"`
 	ClaudeCLI     ClaudeCLI `mapstructure:"claude_cli"`
+	Fake          Fake      `mapstructure:"fake"`
+}
+
+// Fake is the echo agent, for development without credentials.
+type Fake struct {
+	Enabled bool `mapstructure:"enabled"`
 }
 
 type Claude struct {
@@ -112,7 +119,8 @@ func New() *viper.Viper {
 
 	v.SetDefault("database.path", "ave.db")
 
-	v.SetDefault("agent.kind", "claude")
+	v.SetDefault("agent.default_kind", "")
+	v.SetDefault("agent.fake.enabled", false)
 	v.SetDefault("agent.system_prompt", defaultSystemPrompt)
 	v.SetDefault("agent.timeout", 30*time.Minute)
 	v.SetDefault("agent.claude.model", "claude-sonnet-5-6")

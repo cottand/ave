@@ -5,7 +5,14 @@
 	import ShieldCogIcon from '@lucide/svelte/icons/shield-cog';
 	import ShieldOffIcon from '@lucide/svelte/icons/shield-off';
 	import ShieldQuestionIcon from '@lucide/svelte/icons/shield-question-mark';
-	import { postJSON, putJSON, type ApprovalMode, type Catalog, type Message } from '#lib/api.ts';
+	import {
+		postJSON,
+		putJSON,
+		type ApprovalMode,
+		type Catalog,
+		type KindCatalog,
+		type Message
+	} from '#lib/api.ts';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 
@@ -25,17 +32,25 @@
 
 	const scroller = useMessageScroller();
 
-	const efforts = $derived(catalog.efforts ?? []);
+	// The model picker's value is "<kind>/<model id>", so picking a model picks
+	// its agent kind too.
+	function kindOf(selected: string): KindCatalog {
+		const kind = selected.split('/', 1)[0];
+		return catalog.kinds.find((k) => k.kind === kind) ?? defaultKind;
+	}
+	const defaultKind = $derived(catalog.kinds.find((k) => k.kind === catalog.defaultKind) ?? catalog.kinds[0]);
 
 	// The pickers start from the chat's saved settings, falling back to the
-	// agent's defaults when a saved choice isn't offered by this agent.
+	// defaults when a saved choice isn't available now.
 	function savedModel() {
-		const [kind, id] = (settings[catalog.modelSetting] ?? '').split('/', 2);
-		return kind === catalog.kind && catalog.models.some((m) => m.id === id) ? id : catalog.defaultModel;
+		const saved = settings[catalog.modelSetting] ?? '';
+		const [kind, id] = saved.split('/', 2);
+		const k = catalog.kinds.find((c) => c.kind === kind);
+		return k?.models.some((m) => m.id === id) ? saved : `${defaultKind.kind}/${defaultKind.defaultModel}`;
 	}
-	function savedEffort() {
-		const saved = settings[catalog.effortSetting];
-		return saved && (catalog.efforts ?? []).includes(saved) ? saved : catalog.defaultEffort;
+	function savedEffort(k: KindCatalog) {
+		const saved = settings[k.effortSetting];
+		return saved && (k.efforts ?? []).includes(saved) ? saved : k.defaultEffort;
 	}
 
 	function savedMode(): ApprovalMode {
@@ -45,7 +60,15 @@
 
 	let model = $state(savedModel());
 	let mode = $state(savedMode());
-	let effort = $state(savedEffort());
+	// Each kind remembers its own effort.
+	let efforts = $state(savedEfforts());
+	function savedEfforts(): Record<string, string> {
+		return Object.fromEntries(catalog.kinds.map((k) => [k.kind, savedEffort(k)]));
+	}
+
+	const kind = $derived(kindOf(model));
+	const effortLevels = $derived(kind.efforts ?? []);
+	const effort = $derived(efforts[kind.kind] ?? kind.defaultEffort);
 	let settingsError = $state('');
 
 	async function save(values: Record<string, string>) {
@@ -63,7 +86,7 @@
 	let form = $state<HTMLFormElement | null>(null);
 
 	const canSend = $derived(text.trim().length > 0 && !sending);
-	const modelLabel = $derived(catalog.models.find((m) => m.id === model)?.label ?? model);
+	const modelLabel = $derived(kind.models.find((m) => `${kind.kind}/${m.id}` === model)?.label ?? model);
 
 	function capitalize(s: string) {
 		return s.charAt(0).toUpperCase() + s.slice(1);
@@ -79,7 +102,7 @@
 			await postJSON<Message>(`/api/chats/${chatId}/messages`, {
 				text: text.trim(),
 				model,
-				effort: efforts.length > 0 ? effort : undefined
+				effort: effortLevels.length > 0 ? effort : undefined
 			});
 			text = '';
 			// Sending re-engages following even if the reader had scrolled up.
@@ -139,29 +162,43 @@
 				<Select.Root
 					type="single"
 					bind:value={model}
-					onValueChange={(id) => save({ [catalog.modelSetting]: `${catalog.kind}/${id}` })}
+					onValueChange={(value) => save({ [catalog.modelSetting]: value })}
 				>
 					<Select.Trigger size="sm" aria-label="Model" class="rounded-full">
 						{modelLabel}
+						{#if catalog.kinds.length > 1}
+							<span class="text-muted-foreground">{kind.shortLabel}</span>
+						{/if}
 					</Select.Trigger>
 					<Select.Content>
-						{#each catalog.models as m (m.id)}
-							<Select.Item value={m.id} label={m.label}>{m.label}</Select.Item>
+						{#each catalog.kinds as k, i (k.kind)}
+							{#if i > 0}
+								<Select.Separator />
+							{/if}
+							<Select.Group>
+								<Select.GroupHeading>{k.label}</Select.GroupHeading>
+								{#each k.models as m (m.id)}
+									<Select.Item value={`${k.kind}/${m.id}`} label={m.label}>{m.label}</Select.Item>
+								{/each}
+							</Select.Group>
 						{/each}
 					</Select.Content>
 				</Select.Root>
-				{#if efforts.length > 0}
+				{#if effortLevels.length > 0}
 					<Select.Root
 						type="single"
-						bind:value={effort}
-						onValueChange={(e) => save({ [catalog.effortSetting]: e })}
+						value={effort}
+						onValueChange={(e) => {
+							efforts[kind.kind] = e;
+							save({ [kind.effortSetting]: e });
+						}}
 					>
 						<Select.Trigger size="sm" aria-label="Effort" class="rounded-full">
 							<span class="text-muted-foreground">Effort</span>
 							{capitalize(effort)}
 						</Select.Trigger>
 						<Select.Content>
-							{#each efforts as e (e)}
+							{#each effortLevels as e (e)}
 								<Select.Item value={e} label={capitalize(e)}>{capitalize(e)}</Select.Item>
 							{/each}
 						</Select.Content>

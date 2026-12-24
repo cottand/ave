@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"os/signal"
 	"slices"
 	"syscall"
@@ -20,6 +21,7 @@ import (
 	"github.com/cottand/ave/internal/agent/models/fake"
 	"github.com/cottand/ave/internal/agent/tools"
 	"github.com/cottand/ave/internal/config"
+	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
 	"github.com/cottand/ave/internal/sandbox/sprites"
 	"github.com/cottand/ave/internal/server"
@@ -61,22 +63,25 @@ var serveCmd = &cobra.Command{
 		}
 		slog.Info("database ready", "path", cfg.Database.Path, "chat", chat.ID, "user", user.ID)
 
-		ag, err := newAgent(ctx, cfg, st)
+		agents, err := newAgents(ctx, cfg, st)
 		if err != nil {
 			return err
 		}
-		info := ag.Info()
-		bot, err := st.EnsureBot(ctx, info.BotName)
-		if err != nil {
-			return fmt.Errorf("creating bot: %w", err)
+		bots := map[string]domain.Bot{}
+		for _, a := range agents.All() {
+			info := a.Info()
+			bot, err := st.EnsureBot(ctx, info.BotName)
+			if err != nil {
+				return fmt.Errorf("creating bot: %w", err)
+			}
+			bots[info.Kind] = bot
 		}
-		slog.Info("agent ready", "kind", info.Kind, "model", info.Model, "bot", bot.ID)
 
 		hub := turns.NewHub()
 		runner := turns.New(turns.Options{
 			Store:       st,
-			Agent:       ag,
-			Bot:         bot,
+			Agents:      agents,
+			Bots:        bots,
 			Hub:         hub,
 			Timeout:     cfg.Agent.Timeout,
 			Checkpoints: st.Checkpoints(),
@@ -88,7 +93,7 @@ var serveCmd = &cobra.Command{
 
 		srv := &http.Server{
 			Addr:    cfg.Listen.Addr(),
-			Handler: server.New(server.Options{Dev: dev, Store: st, User: user, Turns: runner, Hub: hub, Catalog: ag.Catalog()}),
+			Handler: server.New(server.Options{Dev: dev, Store: st, User: user, Turns: runner, Hub: hub, Agents: agents}),
 			// Request contexts end on shutdown so long-lived event streams close.
 			BaseContext: func(net.Listener) context.Context { return ctx },
 		}
@@ -114,36 +119,115 @@ var serveCmd = &cobra.Command{
 	},
 }
 
-func newAgent(ctx context.Context, cfg config.Config, st *store.Store) (*agent.Agent, error) {
-	var (
-		m    model.AgenticModel
-		info agent.Info
-		err  error
-	)
-	var catalog agent.Catalog
-	switch cfg.Agent.Kind {
-	case "claude":
-		info = agent.Info{Kind: "claude", Model: cfg.Agent.Claude.Model, BotName: "Claude"}
-		catalog = claudeCatalog("claude", cfg.Agent.Claude.Model)
-		m, err = claude.New(ctx, cfg.Agent.Claude)
-	case "claude-cli":
-		info = agent.Info{Kind: "claude-cli", Model: cfg.Agent.ClaudeCLI.Model, BotName: "Claude"}
-		catalog = claudeCatalog("claude-cli", cfg.Agent.ClaudeCLI.Model)
-		m, err = claudecli.New(ctx, cfg.Agent.ClaudeCLI)
-	case "fake":
-		info = agent.Info{Kind: "fake", Model: "echo", BotName: "Echo"}
-		catalog = agent.Catalog{Kind: "fake", Models: []agent.ModelChoice{{ID: "echo", Label: "Echo", Model: "echo"}}, DefaultModel: "echo"}
-		m = fake.NewEcho()
-	default:
-		return nil, fmt.Errorf("unknown agent.kind %q (want claude, claude-cli or fake)", cfg.Agent.Kind)
-	}
+// newAgents builds an agent for every kind whose credentials are available.
+func newAgents(ctx context.Context, cfg config.Config, st *store.Store) (*agent.Registry, error) {
+	agentTools, prompt, err := newTools(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("creating %s model: %w", cfg.Agent.Kind, err)
+		return nil, err
 	}
 
+	type kind struct {
+		info    agent.Info
+		catalog agent.Catalog
+		// open returns the model, or "" and a reason when the kind is unavailable.
+		open func() (model.AgenticModel, string, error)
+	}
+	kinds := []kind{
+		{
+			info:    agent.Info{Kind: "claude-cli", Model: cfg.Agent.ClaudeCLI.Model, BotName: "Claude"},
+			catalog: claudeCatalog("claude-cli", "Claude subscription", "Subscription", cfg.Agent.ClaudeCLI.Model),
+			open: func() (model.AgenticModel, string, error) {
+				m, err := claudecli.New(ctx, cfg.Agent.ClaudeCLI)
+				if err != nil {
+					return nil, err.Error(), nil
+				}
+				ok, err := claudecli.LoggedIn(ctx, cfg.Agent.ClaudeCLI)
+				if err != nil {
+					return nil, err.Error(), nil
+				}
+				if !ok {
+					return nil, "the claude CLI is not logged in to a subscription (claude auth login) and no setup-token is configured", nil
+				}
+				return m, "", nil
+			},
+		},
+		{
+			info:    agent.Info{Kind: "claude", Model: cfg.Agent.Claude.Model, BotName: "Claude"},
+			catalog: claudeCatalog("claude", "Claude API", "API", cfg.Agent.Claude.Model),
+			open: func() (model.AgenticModel, string, error) {
+				if cfg.Agent.Claude.APIKey == "" && os.Getenv("ANTHROPIC_API_KEY") == "" {
+					return nil, "no API key (ANTHROPIC_API_KEY or agent.claude.api_key)", nil
+				}
+				m, err := claude.New(ctx, cfg.Agent.Claude)
+				return m, "", err
+			},
+		},
+		{
+			info: agent.Info{Kind: "fake", Model: "echo", BotName: "Echo"},
+			catalog: agent.Catalog{
+				Kind: "fake", Label: "Echo (dev)", ShortLabel: "Dev",
+				Models:       []agent.ModelChoice{{ID: "echo", Label: "Echo", Model: "echo"}},
+				DefaultModel: "echo",
+			},
+			open: func() (model.AgenticModel, string, error) {
+				if !cfg.Agent.Fake.Enabled {
+					return nil, "agent.fake.enabled is off", nil
+				}
+				return fake.NewEcho(), "", nil
+			},
+		},
+	}
+
+	var agents []*agent.Agent
+	for _, k := range kinds {
+		m, unavailable, err := k.open()
+		if err != nil {
+			return nil, fmt.Errorf("creating %s model: %w", k.info.Kind, err)
+		}
+		if unavailable != "" {
+			slog.Info("agent unavailable", "kind", k.info.Kind, "reason", unavailable)
+			continue
+		}
+		var classifier *guard.Classifier
+		if k.info.Kind != "fake" {
+			classifier = &guard.Classifier{Model: m, ModelName: k.catalog.ModelName(cfg.Tools.Approval.ClassifierModel)}
+		}
+		a, err := agent.New(ctx, agent.Options{
+			Info:          k.info,
+			Catalog:       k.catalog,
+			Approver:      &guard.Service{Store: st, Classifier: classifier},
+			Checkpoints:   st.Checkpoints(),
+			Model:         m,
+			Tools:         agentTools,
+			SystemPrompt:  prompt,
+			MaxIterations: cfg.Agent.MaxIterations,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("creating %s agent: %w", k.info.Kind, err)
+		}
+		slog.Info("agent ready", "kind", k.info.Kind, "defaultModel", k.catalog.DefaultModel)
+		if k.info.Kind == cfg.Agent.DefaultKind {
+			agents = append([]*agent.Agent{a}, agents...)
+		} else {
+			agents = append(agents, a)
+		}
+	}
+	if len(agents) == 0 {
+		return nil, errors.New("no agent kind is available: set ANTHROPIC_API_KEY, log in with `claude auth login`, " +
+			"or set agent.fake.enabled for development")
+	}
+	if cfg.Agent.DefaultKind != "" && agents[0].Info().Kind != cfg.Agent.DefaultKind {
+		slog.Warn("default agent kind unavailable", "kind", cfg.Agent.DefaultKind, "using", agents[0].Info().Kind)
+	}
+	return agent.NewRegistry(agents...)
+}
+
+// newTools builds the tools every agent shares, and the system prompt that
+// describes them.
+func newTools(ctx context.Context, cfg config.Config) ([]tool.BaseTool, string, error) {
 	webSearch, err := tools.NewWebSearch(ctx, cfg.Tools.WebSearch.MaxResults)
 	if err != nil {
-		return nil, fmt.Errorf("creating web search tool: %w", err)
+		return nil, "", fmt.Errorf("creating web search tool: %w", err)
 	}
 	agentTools := []tool.BaseTool{webSearch}
 	prompt := cfg.Agent.SystemPrompt
@@ -153,49 +237,35 @@ func newAgent(ctx context.Context, cfg config.Config, st *store.Store) (*agent.A
 	case "sprites":
 		provider, err := sprites.New(cfg.Sandbox.Sprites)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		sandboxTools, err := tools.NewSandboxTools(provider)
 		if err != nil {
-			return nil, fmt.Errorf("creating sandbox tools: %w", err)
+			return nil, "", fmt.Errorf("creating sandbox tools: %w", err)
 		}
 		agentTools = append(agentTools, sandboxTools...)
 		prompt += "\n\n" + tools.SandboxPrompt
 		slog.Info("sandbox ready", "kind", "sprites", "namePrefix", cfg.Sandbox.Sprites.NamePrefix)
 	default:
-		return nil, fmt.Errorf("unknown sandbox.kind %q (want none or sprites)", cfg.Sandbox.Kind)
+		return nil, "", fmt.Errorf("unknown sandbox.kind %q (want none or sprites)", cfg.Sandbox.Kind)
 	}
-
-	var classifier *guard.Classifier
-	if cfg.Agent.Kind != "fake" {
-		classifier = &guard.Classifier{Model: m, ModelName: catalog.ModelName(cfg.Tools.Approval.ClassifierModel)}
-	}
-	return agent.New(ctx, agent.Options{
-		Info:          info,
-		Catalog:       catalog,
-		Approver:      &guard.Service{Store: st, Classifier: classifier},
-		Checkpoints:   st.Checkpoints(),
-		Model:         m,
-		Tools:         agentTools,
-		SystemPrompt:  prompt,
-		MaxIterations: cfg.Agent.MaxIterations,
-	})
+	return agentTools, prompt, nil
 }
 
 // claudeModels are the Claude models users can pick, newest first. Both the
 // API and the CLI take these full names.
 var claudeModels = []agent.ModelChoice{
-	{ID: "fable-5-1", Label: "Fable 5.1", Model: "claude-fable-5-1"},
-	{ID: "opus-5-6", Label: "Opus 5.6", Model: "claude-opus-5-6"},
-	{ID: "opus-5-5", Label: "Opus 5.5", Model: "claude-opus-5-5"},
-	{ID: "sonnet-5-6", Label: "Sonnet 5.6", Model: "claude-sonnet-5-6"},
-	{ID: "sonnet-5-5", Label: "Sonnet 5.5", Model: "claude-sonnet-5-5"},
-	{ID: "haiku-5-5", Label: "Haiku 5.5", Model: "claude-haiku-5-5"},
+	{ID: "fable-5-1", Label: "Claude Fable 5.1", Model: "claude-fable-5-1"},
+	{ID: "opus-5-6", Label: "Claude Opus 5.6", Model: "claude-opus-5-6"},
+	{ID: "opus-5-5", Label: "Claude Opus 5.5", Model: "claude-opus-5-5"},
+	{ID: "sonnet-5-6", Label: "Claude Sonnet 5.6", Model: "claude-sonnet-5-6"},
+	{ID: "sonnet-5-5", Label: "Claude Sonnet 5.5", Model: "claude-sonnet-5-5"},
+	{ID: "haiku-5-5", Label: "Claude Haiku 5.5", Model: "claude-haiku-5-5"},
 }
 
 // claudeCatalog offers claudeModels with the configured model as the default,
 // adding it if it isn't one of them.
-func claudeCatalog(kind, configured string) agent.Catalog {
+func claudeCatalog(kind, label, shortLabel, configured string) agent.Catalog {
 	models := slices.Clone(claudeModels)
 	def := ""
 	for _, m := range models {
@@ -209,6 +279,8 @@ func claudeCatalog(kind, configured string) agent.Catalog {
 	}
 	return agent.Catalog{
 		Kind:          kind,
+		Label:         label,
+		ShortLabel:    shortLabel,
 		Models:        models,
 		DefaultModel:  def,
 		Efforts:       []string{"low", "medium", "high", "xhigh", "max"},

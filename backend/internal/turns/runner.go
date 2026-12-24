@@ -23,9 +23,11 @@ import (
 )
 
 type Options struct {
-	Store   *store.Store
-	Agent   *agent.Agent
-	Bot     domain.Bot
+	Store *store.Store
+	// Agents has an agent per available kind; each turn uses its message's.
+	Agents *agent.Registry
+	// Bots is the bot that replies for each kind.
+	Bots    map[string]domain.Bot
 	Hub     *Hub
 	Timeout time.Duration
 	// Checkpoints holds turns paused for approvals; nil when the agent never
@@ -123,8 +125,22 @@ func (r *Runner) runNext(chatID string) bool {
 		log.Error("loading turn choice", "err", err)
 		return false
 	}
-	info := r.opts.Agent.Info()
-	modelName := cmp.Or(r.opts.Agent.Catalog().ModelName(choice.Model), info.Model)
+	paused := false
+	if r.opts.Checkpoints != nil {
+		if paused, err = r.opts.Checkpoints.Has(r.ctx, turn.ID); err != nil {
+			log.Error("loading checkpoint", "err", err)
+			return false
+		}
+	}
+	// A paused turn resumes on the agent that paused it: the checkpoint is its
+	// state. Otherwise the turn uses the newest message's kind.
+	kind := choice.Kind
+	if paused && turn.Agent != "" {
+		kind = turn.Agent
+	}
+	ag := r.opts.Agents.For(kind)
+	info := ag.Info()
+	modelName := cmp.Or(ag.Catalog().ModelName(choice.Model), info.Model)
 	if err := r.opts.Store.StartTurn(r.ctx, turn, store.TurnAgent{Kind: info.Kind, Model: modelName}); err != nil {
 		log.Error("starting turn", "err", err)
 		return false
@@ -132,7 +148,7 @@ func (r *Runner) runNext(chatID string) bool {
 	r.opts.Hub.Publish(chatID)
 	defer r.opts.Hub.Publish(chatID)
 
-	res, err := r.reply(turn, agent.Choice{Model: choice.Model, Effort: choice.Effort})
+	res, err := r.reply(turn, ag, paused, agent.Choice{Kind: info.Kind, Model: choice.Model, Effort: choice.Effort})
 	// Persist the outcome even when the runner is shutting down.
 	saveCtx := context.WithoutCancel(r.ctx)
 	if err == nil && res.Interrupted != nil {
@@ -164,7 +180,7 @@ func (r *Runner) runNext(chatID string) bool {
 		return true
 	}
 
-	if err := r.opts.Store.CompleteTurn(saveCtx, turn, r.opts.Bot, out); err != nil {
+	if err := r.opts.Store.CompleteTurn(saveCtx, turn, r.opts.Bots[info.Kind], out); err != nil {
 		log.Error("saving turn", "err", err)
 		return false
 	}
@@ -174,7 +190,7 @@ func (r *Runner) runNext(chatID string) bool {
 
 // reply runs a turn, resuming it from its checkpoint when it was paused for
 // approvals.
-func (r *Runner) reply(turn *domain.Turn, choice agent.Choice) (agent.Result, error) {
+func (r *Runner) reply(turn *domain.Turn, ag *agent.Agent, paused bool, choice agent.Choice) (agent.Result, error) {
 	chatID := turn.ChatID
 	msgs, err := r.opts.Store.ChatMessages(r.ctx, chatID)
 	if err != nil {
@@ -187,24 +203,17 @@ func (r *Runner) reply(turn *domain.Turn, choice agent.Choice) (agent.Result, er
 	ctx, cancel := context.WithTimeout(guard.WithRun(sandbox.WithChat(r.ctx, chatID), run), r.opts.Timeout)
 	defer cancel()
 
-	if r.opts.Checkpoints != nil {
-		paused, err := r.opts.Checkpoints.Has(ctx, turn.ID)
-		if err != nil {
-			return agent.Result{}, err
-		}
-		if paused {
-			return r.resume(ctx, turn, choice)
-		}
+	if paused {
+		return r.resume(ctx, turn, ag, choice)
 	}
-
 	turnMsgs, err := r.opts.Store.TurnMessages(r.ctx, chatID)
 	if err != nil {
 		return agent.Result{}, fmt.Errorf("loading turn messages: %w", err)
 	}
-	return r.opts.Agent.Reply(ctx, Transcript(msgs, turnMsgs), choice, turn.ID)
+	return ag.Reply(ctx, Transcript(msgs, turnMsgs), choice, turn.ID)
 }
 
-func (r *Runner) resume(ctx context.Context, turn *domain.Turn, choice agent.Choice) (agent.Result, error) {
+func (r *Runner) resume(ctx context.Context, turn *domain.Turn, ag *agent.Agent, choice agent.Choice) (agent.Result, error) {
 	decisions, err := r.opts.Store.ResumeDecisions(ctx, turn.ID)
 	if err != nil {
 		return agent.Result{}, fmt.Errorf("loading decisions: %w", err)
@@ -219,7 +228,7 @@ func (r *Runner) resume(ctx context.Context, turn *domain.Turn, choice agent.Cho
 	for interruptID, d := range decisions {
 		targets[interruptID] = guard.Decision{Allow: d.Allow, Reason: d.Reason}
 	}
-	return r.opts.Agent.Resume(ctx, turn.ID, choice, targets, prior)
+	return ag.Resume(ctx, turn.ID, choice, targets, prior)
 }
 
 // policy is what the turn's tool calls are checked against: the chat's mode

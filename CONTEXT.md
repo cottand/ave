@@ -22,10 +22,11 @@
   `AgenticMessage` path). `agent.New` builds an `adk.NewTypedChatModelAgent[*schema.AgenticMessage]` from an Eino
   model, the tools and the system prompt. Eino owns the tool loop, and middleware (e.g. summarization) can be added as
   `Handlers`. A run's new messages (tool calls, tool results, final answer) are the turn's output. Sources come from the
-  reply's links that match `web_search` results (`internal/agent/sources`). `agent.kind` selects the model
-  (`internal/agent/models/...`):
-  - `claude`: eino-ext `agenticclaude` with an API key.
-  - `claude-cli`: the official `claude -p` on a Claude subscription, as a single-step Eino model (Hermes
+  reply's links that match `web_search` results (`internal/agent/sources`). There is an agent per available kind
+  (`agent.Registry`), each with its own model (`internal/agent/models/...`) and catalog of models and efforts. The
+  kind is part of the chat's model choice (`model.selected` = `<kind>/<model id>`), and the picker groups models by
+  kind. Kinds, in default order (override with `agent.default_kind`):
+  - `claude-cli` (available when the CLI is installed and logged in to a subscription, or has a setup-token): the official `claude -p` on a Claude subscription, as a single-step Eino model (Hermes
     `claude-subscription-directsdk` style):
     - history is replayed as stdin stream-json frames, using `shouldQuery:false` and zero-turn acks;
     - tools are injected through `CLAUDE_CODE_EXTRA_BODY`, and a hidden `ave claude-inert-mcp` subcommand lists them to
@@ -37,11 +38,12 @@
     It sets `CLAUDE_CODE_ENTRYPOINT=ave`, strips API keys and needs CLI ≥ 2.1.280. Login is `claude auth login`, or a
     `claude setup-token` token in `agent.claude_cli.oauth_token`. Stdin replay is undocumented CLI behaviour: a CLI
     update can break it, and `serve` checks the version.
-  - `fake`: echo, plus a scripted model for tests.
+  - `claude` (available with `ANTHROPIC_API_KEY` or `agent.claude.api_key`): eino-ext `agenticclaude`.
+  - `fake` (available with `agent.fake.enabled`): echo, plus a scripted model for tests.
 
   Tools (`internal/agent/tools`): `web_search` (DuckDuckGo, no key) for every model. Plugins would use Eino's types as
-  the boundary, with `AgenticMessage` JSON (its `Extra`/`any` fields serialize best-effort). `dev.sh` picks `claude`
-  when an API key is set and `fake` otherwise; set `AVE_AGENT_KIND=claude-cli` for the subscription.
+  the boundary, with `AgenticMessage` JSON (its `Extra`/`any` fields serialize best-effort). `dev.sh` enables `fake`, and
+  the others appear when their credentials do.
 - **Sandbox** (`internal/sandbox`): a Linux machine per chat for the agent (Hermes "terminal backend" style).
   - An `Environment` (`Exec`, `ReadFile`, `WriteFile`, `Workdir`) comes from a `Provider` that returns the chat's
     environment, creating it on first use.
@@ -90,7 +92,7 @@
 - **Packaging**: `nix build` produces the single `ave` binary. `nix build .#docker` (Linux only) produces a layered image
   (UID 1000, listening on `0.0.0.0:5955`, DB in the `/data` volume). `.github/workflows/image.yml` builds amd64 and arm64
   natively and pushes a multi-arch manifest to `ghcr.io/cottand/ave` on `main`. The image includes the `claude` CLI
-  (nixpkgs `claude-code`, the only unfree package allowed), for `AVE_AGENT_KIND=claude-cli`. Its home is `/data/home`, so
+  (nixpkgs `claude-code`, the only unfree package allowed), so the `claude-cli` kind is available once it's logged in. Its home is `/data/home`, so
   a login persists in the volume. Either pass `AVE_AGENT_CLAUDE_CLI_OAUTH_TOKEN` (a `claude setup-token` token), or log
   in once with `docker exec -it <container> claude auth login`.
 - **Git**: the repo must use SHA-1 object format, because Nix can't read SHA-256 git repos as flakes.

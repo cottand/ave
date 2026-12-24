@@ -21,7 +21,11 @@ type ModelChoice struct {
 // Catalog is what the user can pick from. An empty Efforts means the model has
 // no effort setting.
 type Catalog struct {
-	Kind          string        `json:"kind"`
+	Kind string `json:"kind"`
+	// Label names the kind in the model picker, e.g. "Claude subscription";
+	// ShortLabel tells kinds apart next to the selected model.
+	Label         string        `json:"label"`
+	ShortLabel    string        `json:"shortLabel"`
 	Models        []ModelChoice `json:"models"`
 	DefaultModel  string        `json:"defaultModel"`
 	Efforts       []string      `json:"efforts"`
@@ -81,6 +85,7 @@ func (c Catalog) ModelName(id string) string {
 // Choice is the model and effort a message asked for. Empty fields mean the
 // catalog's defaults.
 type Choice struct {
+	Kind   string
 	Model  string
 	Effort string
 }

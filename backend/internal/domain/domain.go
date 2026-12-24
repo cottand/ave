@@ -54,7 +54,8 @@ type UserMessage struct {
 	User      User
 	// TurnID is the turn answering this message, nil until a turn claims it.
 	TurnID *string `gorm:"size:64;index"`
-	// Model and Effort are what the user picked when sending.
+	// Kind, Model and Effort are what the user picked when sending.
+	Kind   string `gorm:"size:64;not null;default:''"`
 	Model  string `gorm:"size:255;not null;default:''"`
 	Effort string `gorm:"size:32;not null;default:''"`
 }

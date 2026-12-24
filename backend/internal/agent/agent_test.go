@@ -240,3 +240,46 @@ func TestCatalogSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestRegistry(t *testing.T) {
+	newAgent := func(kind string) *agent.Agent {
+		a, err := agent.New(t.Context(), agent.Options{
+			Info: agent.Info{Kind: kind},
+			Catalog: agent.Catalog{Kind: kind, Models: []agent.ModelChoice{{ID: "m1"}, {ID: "m2"}}, DefaultModel: "m1",
+				Efforts: []string{"low", "high"}, DefaultEffort: "low"},
+			Model: &fake.Scripted{},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	r, err := agent.NewRegistry(newAgent("claude-cli"), newAgent("claude"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := r.Resolve(agent.Choice{}); err != nil || got != (agent.Choice{Kind: "claude-cli", Model: "m1", Effort: "low"}) {
+		t.Fatalf("empty choice should use the default kind: %+v %v", got, err)
+	}
+	if got, err := r.Resolve(agent.Choice{Kind: "claude", Model: "m2", Effort: "high"}); err != nil || got.Kind != "claude" {
+		t.Fatalf("explicit kind: %+v %v", got, err)
+	}
+	if _, err := r.Resolve(agent.Choice{Kind: "openai"}); err == nil {
+		t.Fatal("an unavailable kind must be rejected")
+	}
+	if r.For("openai").Info().Kind != "claude-cli" {
+		t.Fatal("For should fall back to the default kind")
+	}
+
+	for _, ok := range [][2]string{{agent.ModelSetting, "claude/m2"}, {"models.claude.effort.selected", "high"}, {"tools.approval.mode", "auto"}} {
+		if err := r.ValidateSetting(ok[0], ok[1]); err != nil {
+			t.Fatalf("%v should be valid: %v", ok, err)
+		}
+	}
+	for _, bad := range [][2]string{{agent.ModelSetting, "openai/gpt-5"}, {agent.ModelSetting, "m2"}, {"models.openai.effort.selected", "high"}} {
+		if err := r.ValidateSetting(bad[0], bad[1]); err == nil {
+			t.Fatalf("%v should be rejected", bad)
+		}
+	}
+}

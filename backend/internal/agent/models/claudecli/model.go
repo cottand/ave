@@ -14,6 +14,7 @@ package claudecli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -150,4 +151,28 @@ func prepareWorkdir(dir string) (string, error) {
 			return dir, nil
 		}
 	}
+}
+
+// LoggedIn reports whether the CLI can use a Claude subscription: a configured
+// setup-token, or a subscription login (`claude auth login`). API keys don't
+// count, as ave never passes them to the CLI.
+func LoggedIn(ctx context.Context, cfg config.ClaudeCLI) (bool, error) {
+	if cfg.OAuthToken != "" || os.Getenv("CLAUDE_CODE_OAUTH_TOKEN") != "" {
+		return true, nil
+	}
+	m := &Model{cfg: cfg}
+	cmd := exec.CommandContext(ctx, cfg.Command, "auth", "status", "--json")
+	cmd.Env = m.env("", 0)
+	out, err := cmd.Output()
+	if err != nil {
+		return false, fmt.Errorf("running %s auth status: %w", cfg.Command, err)
+	}
+	var status struct {
+		LoggedIn   bool   `json:"loggedIn"`
+		AuthMethod string `json:"authMethod"`
+	}
+	if err := json.Unmarshal(out, &status); err != nil {
+		return false, fmt.Errorf("parsing %s auth status: %w", cfg.Command, err)
+	}
+	return status.LoggedIn && status.AuthMethod != "api_key", nil
 }

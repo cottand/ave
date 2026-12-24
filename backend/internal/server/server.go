@@ -28,10 +28,10 @@ type Options struct {
 	Dev   bool
 	Store *store.Store
 	// User authors every message sent through the API until there are accounts.
-	User    domain.User
-	Turns   *turns.Runner
-	Hub     *turns.Hub
-	Catalog agent.Catalog
+	User   domain.User
+	Turns  *turns.Runner
+	Hub    *turns.Hub
+	Agents *agent.Registry
 }
 
 func New(opts Options) *gin.Engine {
@@ -42,21 +42,24 @@ func New(opts Options) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Logger(), gin.Recovery())
 
-	h := &handlers{store: opts.Store, user: opts.User, turns: opts.Turns, hub: opts.Hub, catalog: opts.Catalog}
+	h := &handlers{store: opts.Store, user: opts.User, turns: opts.Turns, hub: opts.Hub, agents: opts.Agents}
 
 	api := r.Group("/api")
 	api.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})
 	})
 	api.GET("/agent", func(c *gin.Context) {
-		c.JSON(http.StatusOK, agentJSON{
-			Catalog:       opts.Catalog,
-			ModelSetting:  agent.ModelSetting,
-			EffortSetting: opts.Catalog.EffortSetting(),
-			ModeSetting:   guard.ModeSetting,
-			Modes:         guard.Modes,
-			DefaultMode:   guard.DefaultMode,
-		})
+		out := agentJSON{
+			DefaultKind:  opts.Agents.Default().Info().Kind,
+			ModelSetting: agent.ModelSetting,
+			ModeSetting:  guard.ModeSetting,
+			Modes:        guard.Modes,
+			DefaultMode:  guard.DefaultMode,
+		}
+		for _, a := range opts.Agents.All() {
+			out.Kinds = append(out.Kinds, kindJSON{Catalog: a.Catalog(), EffortSetting: a.Catalog().EffortSetting()})
+		}
+		c.JSON(http.StatusOK, out)
 	})
 	api.GET("/chats", h.listChats)
 	api.GET("/chats/:id/messages", h.chatMessages)
@@ -78,22 +81,28 @@ func New(opts Options) *gin.Engine {
 }
 
 type handlers struct {
-	store   *store.Store
-	user    domain.User
-	turns   *turns.Runner
-	hub     *turns.Hub
-	catalog agent.Catalog
+	store  *store.Store
+	user   domain.User
+	turns  *turns.Runner
+	hub    *turns.Hub
+	agents *agent.Registry
 }
 
+// agentJSON is what the pickers offer: every available agent kind with its
+// models and efforts, and the chat setting keys they save to.
 type agentJSON struct {
-	agent.Catalog
-	// ModelSetting and EffortSetting are the chat setting keys for the pickers.
-	ModelSetting  string `json:"modelSetting"`
-	EffortSetting string `json:"effortSetting"`
+	Kinds        []kindJSON `json:"kinds"`
+	DefaultKind  string     `json:"defaultKind"`
+	ModelSetting string     `json:"modelSetting"`
 	// ModeSetting is the chat setting key for the tool approval mode.
 	ModeSetting string       `json:"modeSetting"`
 	Modes       []guard.Mode `json:"modes"`
 	DefaultMode guard.Mode   `json:"defaultMode"`
+}
+
+type kindJSON struct {
+	agent.Catalog
+	EffortSetting string `json:"effortSetting"`
 }
 
 type chatJSON struct {
@@ -114,9 +123,10 @@ type messageJSON struct {
 	Author    authorJSON        `json:"author"`
 	Citations []domain.Citation `json:"citations"`
 	Steps     []domain.Step     `json:"steps"`
-	// Model and Effort are what a user message asked for.
-	Model  string `json:"model,omitempty"`
-	Effort string `json:"effort,omitempty"`
+	// AgentKind, Model and Effort are what a user message asked for.
+	AgentKind string `json:"agentKind,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Effort    string `json:"effort,omitempty"`
 }
 
 type turnJSON struct {
@@ -175,7 +185,8 @@ func (h *handlers) chatMessages(c *gin.Context) {
 }
 
 type sendMessageRequest struct {
-	Text   string `json:"text"`
+	Text string `json:"text"`
+	// Model is "<kind>/<model id>"; a bare id means the default kind's.
 	Model  string `json:"model"`
 	Effort string `json:"effort"`
 }
@@ -198,13 +209,17 @@ func (h *handlers) sendMessage(c *gin.Context) {
 		return
 	}
 
-	choice, err := h.catalog.Resolve(agent.Choice{Model: req.Model, Effort: req.Effort})
+	kind, model, qualified := agent.ParseSelectedModel(req.Model)
+	if !qualified {
+		kind, model = "", req.Model
+	}
+	choice, err := h.agents.Resolve(agent.Choice{Kind: kind, Model: model, Effort: req.Effort})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
-	msg, err := h.store.AddUserMessage(c, chatID, h.user, text, store.Choice{Model: choice.Model, Effort: choice.Effort})
+	msg, err := h.store.AddUserMessage(c, chatID, h.user, text, store.Choice{Kind: choice.Kind, Model: choice.Model, Effort: choice.Effort})
 	if err != nil {
 		internalError(c, err)
 		return
@@ -269,7 +284,7 @@ func (h *handlers) setChatSettings(c *gin.Context) {
 		return
 	}
 	for k, v := range req {
-		if err := h.catalog.ValidateSetting(k, v); err != nil {
+		if err := h.agents.ValidateSetting(k, v); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
@@ -438,7 +453,7 @@ func toMessageJSON(m store.Message) messageJSON {
 	}
 	if m.User != nil {
 		out.Kind = "user"
-		out.Model, out.Effort = m.Choice.Model, m.Choice.Effort
+		out.AgentKind, out.Model, out.Effort = m.Choice.Kind, m.Choice.Model, m.Choice.Effort
 		out.Author = authorJSON{ID: m.User.ID, Name: m.User.Name}
 	} else {
 		out.Kind = "bot"

@@ -15,17 +15,25 @@ export type Message = {
 	effort?: string;
 };
 
-export type Catalog = {
+// KindCatalog is one agent kind's models and efforts.
+export type KindCatalog = {
 	kind: string;
-	modelSetting: string;
-	effortSetting: string;
-	modeSetting: string;
-	modes: ApprovalMode[];
-	defaultMode: ApprovalMode;
+	label: string;
+	shortLabel: string;
 	models: { id: string; label: string }[];
 	defaultModel: string;
 	efforts: string[] | null;
 	defaultEffort: string;
+	effortSetting: string;
+};
+
+export type Catalog = {
+	kinds: KindCatalog[];
+	defaultKind: string;
+	modelSetting: string;
+	modeSetting: string;
+	modes: ApprovalMode[];
+	defaultMode: ApprovalMode;
 };
 
 export type Step = {
