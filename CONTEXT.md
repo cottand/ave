@@ -89,7 +89,10 @@
   page uses `MessageScroller` + `Message` + `Bubble`, and `composer.svelte` posts messages and scrolls to the end.
 - **Packaging**: `nix build` produces the single `ave` binary. `nix build .#docker` (Linux only) produces a layered image
   (UID 1000, listening on `0.0.0.0:5955`, DB in the `/data` volume). `.github/workflows/image.yml` builds amd64 and arm64
-  natively and pushes a multi-arch manifest to `ghcr.io/cottand/ave` on `main`.
+  natively and pushes a multi-arch manifest to `ghcr.io/cottand/ave` on `main`. The image includes the `claude` CLI
+  (nixpkgs `claude-code`, the only unfree package allowed), for `AVE_AGENT_KIND=claude-cli`. Its home is `/data/home`, so
+  a login persists in the volume. Either pass `AVE_AGENT_CLAUDE_CLI_OAUTH_TOKEN` (a `claude setup-token` token), or log
+  in once with `docker exec -it <container> claude auth login`.
 - **Git**: the repo must use SHA-1 object format, because Nix can't read SHA-256 git repos as flakes.
 
 ## Adding dependencies

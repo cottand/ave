@@ -95,14 +95,30 @@
             meta.mainProgram = "ave";
           };
 
+          # Claude Code is unfree; allow just it, for the claude-cli agent.
+          claude-code =
+            (import nixpkgs {
+              inherit (pkgs.stdenv.hostPlatform) system;
+              config.allowUnfreePredicate = pkg: lib.getName pkg == "claude-code";
+            }).claude-code;
+
           docker = pkgs.dockerTools.buildLayeredImage {
             name = "ghcr.io/cottand/ave";
             tag = version;
-            contents = [ pkgs.cacert ];
+            contents = [
+              pkgs.cacert
+              claude-code
+            ];
+            # The CLI needs a named user, and a home it can write to; keeping it
+            # under /data persists `claude auth login` across restarts.
             fakeRootCommands = ''
-              mkdir -p data tmp
+              mkdir -p data/home tmp etc
               chmod 1777 tmp
-              chown 1000:1000 data
+              chown -R 1000:1000 data
+              echo 'root:x:0:0:root:/root:/bin/false' > etc/passwd
+              echo 'ave:x:1000:1000:ave:/data/home:/bin/false' >> etc/passwd
+              echo 'root:x:0:' > etc/group
+              echo 'ave:x:1000:' >> etc/group
             '';
             config = {
               Entrypoint = [ (lib.getExe ave) ];
@@ -112,6 +128,9 @@
               Env = [
                 "AVE_LISTEN_HOST=0.0.0.0"
                 "AVE_DATABASE_PATH=/data/ave.db"
+                "AVE_AGENT_CLAUDE_CLI_COMMAND=${lib.getExe claude-code}"
+                "HOME=/data/home"
+                "USER=ave"
               ];
               ExposedPorts."5955/tcp" = { };
               Volumes."/data" = { };

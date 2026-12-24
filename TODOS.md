@@ -63,7 +63,5 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
 
 ## Platform
 
-- **Docker image for claude-cli**: the image doesn't include the `claude` CLI. It is unfree in nixpkgs, so the image
-  would need `allowUnfree`, plus a way to log in or pass `CLAUDE_CODE_OAUTH_TOKEN`.
 - **Database migrations**: replace the single in-place start schema once there is data worth keeping.
 - **Accounts**: real users instead of the default user.
