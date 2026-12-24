@@ -37,7 +37,7 @@
             dontFixup = true;
             buildPhase = ''
               export HOME=$TMPDIR
-              bun install --frozen-lockfile --ignore-scripts --no-progress --cpu='*' --os='*'
+              bun install --frozen-lockfile --ignore-scripts --no-progress --cpu='*' --os='*' --libc='*'
             '';
             installPhase = ''
               mkdir -p $out
@@ -45,7 +45,7 @@
             '';
             outputHashMode = "recursive";
             outputHashAlgo = "sha256";
-            outputHash = "sha256-iNagi6iyzproJKs9c+z7TxxzTE+P1PasYOjQJKyRxXg=";
+            outputHash = "sha256-Ijut/TngRif4sU38kEAWR/+s8m7JWUPB2yoSlpUecrg=";
           };
 
           frontend = pkgs.stdenvNoCC.mkDerivation {

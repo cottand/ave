@@ -1,9 +1,5 @@
 # ave
 
-A chat app whose bot is an AI agent: a Go server (Gin, Eino) with an embedded SvelteKit UI. It can search the web,
-run commands on a per-chat Linux machine (Fly.io Sprites), and asks for approval before risky tool calls. See
-`CONTEXT.md` for how it fits together.
-
 ## Running
 
 - Development: `nix develop`, then `./dev.sh` (backend on :5955, Vite with hot reload, the echo agent enabled).
@@ -13,7 +9,9 @@ run commands on a per-chat Linux machine (Fly.io Sprites), and asks for approval
 ## Configuration
 
 Settings come from, lowest to highest precedence: defaults, a config file (`--config path.yaml`), environment
-variables, then flags (`ave serve --host … --port … --dev`). Each config key maps to an `AVE_`-prefixed variable,
+variables, then flags (`ave serve --host … --port … --dev`).
+
+Each config key maps to an `AVE_`-prefixed variable,
 with dots as underscores: `agent.claude.model` is `AVE_AGENT_CLAUDE_MODEL`.
 
 | Variable | Default | What it does |
