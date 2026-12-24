@@ -69,8 +69,7 @@
             bun
             nodejs
           ];
-          # Version managers like mise export these, which would point Nix's go
-          # at another toolchain and break the build.
+          # Don't let Go settings from the outer shell override the Nix toolchain.
           shellHook = ''
             unset GOROOT GOBIN
           '';
