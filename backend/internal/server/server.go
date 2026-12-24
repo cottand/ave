@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"mime"
 	"net/http"
 	"path"
 	"strings"
@@ -33,6 +34,11 @@ type Options struct {
 	Turns  *turns.Runner
 	Hub    *turns.Hub
 	Agents *agent.Registry
+}
+
+func init() {
+	// Go doesn't know the web app manifest's type, which browsers check.
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
 }
 
 func New(opts Options) *gin.Engine {

@@ -20,13 +20,13 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Trace from '#lib/components/ui/trace/index.js';
 	import Markdown from '#lib/components/markdown/markdown.svelte';
+	import Timestamp from '#lib/components/timestamp.svelte';
 	import ApprovalCard from './approval-card.svelte';
 	import Composer from './composer.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	const time = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
 
 	let retrying = $state<string | null>(null);
 
@@ -150,9 +150,9 @@
 -->
 <MessageScroller.Provider autoScroll defaultScrollPosition="end">
 	<div class="mx-auto flex h-dvh w-full max-w-3xl flex-col gap-4">
-		<div class="flex flex-col gap-1 px-8 pt-8">
+		<div class="flex flex-col gap-1 px-4 pt-4 sm:px-8 sm:pt-8">
 			<div class="flex items-baseline justify-between gap-4">
-				<div class="font-medium">Chat</div>
+				<div class="text-xl font-semibold tracking-tight">ave</div>
 				{#if data.chat.user}
 					<div class="text-muted-foreground text-xs">
 						{data.chat.user.name} ·
@@ -162,7 +162,6 @@
 					</div>
 				{/if}
 			</div>
-			<div class="text-muted-foreground font-mono text-xs">{data.chatId}</div>
 			{#if data.rules.length > 0}
 				<div class="text-muted-foreground flex flex-wrap items-center gap-1.5 pt-1 text-xs">
 					Always allowed here:
@@ -198,24 +197,22 @@
 			{:else}
 				<MessageScroller.Root>
 					<MessageScroller.Viewport>
-						<MessageScroller.Content class="gap-6 px-8 py-0">
+						<MessageScroller.Content class="gap-6 px-4 py-0 sm:px-8">
 							{#each data.messages as message (message.id)}
 								<MessageScroller.Item messageId={message.id}>
 									{#if message.kind === 'user'}
-										<Message.Root align="end">
+										<Message.Root align="end" class="group/message">
 											<Message.Content>
 												<Bubble.Root align="end" variant="muted">
 													<Bubble.Content class="whitespace-pre-wrap">{message.text}</Bubble.Content>
 												</Bubble.Root>
-												<Message.Footer>
-													<time datetime={message.timestamp}>
-														{time.format(new Date(message.timestamp))}
-													</time>
+												<Message.Footer class="opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 [@media(hover:none)]:opacity-100">
+													<Timestamp iso={message.timestamp} />
 												</Message.Footer>
 											</Message.Content>
 										</Message.Root>
 									{:else}
-										<Message.Root>
+										<Message.Root class="group/message">
 											<Message.Content class="gap-3">
 												<Message.Header class="px-0">{message.author.name}</Message.Header>
 												{#if message.steps.length > 0}
@@ -225,10 +222,8 @@
 												{#if message.citations.length > 0}
 													{@render sources(message.citations)}
 												{/if}
-												<Message.Footer class="px-0">
-													<time datetime={message.timestamp}>
-														{time.format(new Date(message.timestamp))}
-													</time>
+												<Message.Footer class="px-0 opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 [@media(hover:none)]:opacity-100">
+													<Timestamp iso={message.timestamp} />
 												</Message.Footer>
 											</Message.Content>
 										</Message.Root>
@@ -283,7 +278,7 @@
 				</MessageScroller.Root>
 			{/if}
 		</div>
-		<div class="px-8 pb-8">
+		<div class="px-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-8 sm:pb-8">
 			<Composer
 				chatId={data.chatId}
 				catalog={data.catalog}

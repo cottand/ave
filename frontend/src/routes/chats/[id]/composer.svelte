@@ -14,6 +14,8 @@
 		type Message
 	} from '#lib/api.ts';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
+	import SlidersHorizontalIcon from '@lucide/svelte/icons/sliders-horizontal';
+	import * as Drawer from '#lib/components/ui/drawer/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 
 	let {
@@ -70,6 +72,7 @@
 	const effortLevels = $derived(kind.efforts ?? []);
 	const effort = $derived(efforts[kind.kind] ?? kind.defaultEffort);
 	let settingsError = $state('');
+	let settingsOpen = $state(false);
 
 	async function save(values: Record<string, string>) {
 		settingsError = '';
@@ -116,6 +119,72 @@
 	}
 </script>
 
+{#snippet modePicker(triggerClass: string)}
+	<Select.Root type="single" bind:value={mode} onValueChange={(m) => save({ [catalog.modeSetting]: m })}>
+		<Select.Trigger
+			size="sm"
+			aria-label="Approval mode"
+			class={[triggerClass, mode === 'yolo' && 'text-destructive border-destructive/40']}
+		>
+			<currentMode.icon />
+			{currentMode.label}
+		</Select.Trigger>
+		<Select.Content>
+			{#each modeOptions as option (option.value)}
+				<Select.Item value={option.value} label={option.label}>
+					<option.icon />
+					{option.label}
+				</Select.Item>
+			{/each}
+		</Select.Content>
+	</Select.Root>
+{/snippet}
+
+{#snippet modelPicker(triggerClass: string)}
+	<Select.Root type="single" bind:value={model} onValueChange={(value) => save({ [catalog.modelSetting]: value })}>
+		<Select.Trigger size="sm" aria-label="Model" class={triggerClass}>
+			{modelLabel}
+			{#if catalog.kinds.length > 1}
+				<span class="text-muted-foreground">{kind.shortLabel}</span>
+			{/if}
+		</Select.Trigger>
+		<Select.Content>
+			{#each catalog.kinds as k, i (k.kind)}
+				{#if i > 0}
+					<Select.Separator />
+				{/if}
+				<Select.Group>
+					<Select.GroupHeading>{k.label}</Select.GroupHeading>
+					{#each k.models as m (m.id)}
+						<Select.Item value={`${k.kind}/${m.id}`} label={m.label}>{m.label}</Select.Item>
+					{/each}
+				</Select.Group>
+			{/each}
+		</Select.Content>
+	</Select.Root>
+{/snippet}
+
+{#snippet effortPicker(triggerClass: string)}
+	<Select.Root
+		type="single"
+		value={effort}
+		onValueChange={(e) => {
+			efforts[kind.kind] = e;
+			save({ [kind.effortSetting]: e });
+		}}
+	>
+		<Select.Trigger size="sm" aria-label="Effort" class={triggerClass}>
+			<span class="text-muted-foreground">Effort</span>
+			{capitalize(effort)}
+		</Select.Trigger>
+		<Select.Content>
+			{#each effortLevels as e (e)}
+				<Select.Item value={e} label={capitalize(e)}>{capitalize(e)}</Select.Item>
+			{/each}
+		</Select.Content>
+	</Select.Root>
+{/snippet}
+
 <form bind:this={form} onsubmit={onSubmit} class="w-full">
 	{#if sendError || settingsError}
 		<p class="text-destructive mb-2 text-sm">{sendError || settingsError}</p>
@@ -136,74 +205,48 @@
 			}}
 		/>
 		<InputGroup.Addon align="block-end" class="gap-2 pt-1">
-			<Select.Root
-				type="single"
-				bind:value={mode}
-				onValueChange={(m) => save({ [catalog.modeSetting]: m })}
-			>
-				<Select.Trigger
-					size="sm"
-					aria-label="Approval mode"
-					class={['rounded-full', mode === 'yolo' && 'text-destructive border-destructive/40']}
+			<div class="hidden sm:contents">
+				{@render modePicker('rounded-full')}
+			</div>
+			<!-- On narrow screens the pickers move into a sheet that swipes up. -->
+			<Drawer.Root bind:open={settingsOpen}>
+				<Drawer.Trigger
+					class="border-input text-muted-foreground hover:text-foreground flex h-8 min-w-0 items-center gap-1.5 rounded-full border px-3 text-sm sm:hidden"
+					aria-label="Chat settings"
 				>
-					<currentMode.icon />
-					{currentMode.label}
-				</Select.Trigger>
-				<Select.Content>
-					{#each modeOptions as option (option.value)}
-						<Select.Item value={option.value} label={option.label}>
-							<option.icon />
-							{option.label}
-						</Select.Item>
-					{/each}
-				</Select.Content>
-			</Select.Root>
-			<div class="ml-auto flex items-center gap-2">
-				<Select.Root
-					type="single"
-					bind:value={model}
-					onValueChange={(value) => save({ [catalog.modelSetting]: value })}
-				>
-					<Select.Trigger size="sm" aria-label="Model" class="rounded-full">
-						{modelLabel}
-						{#if catalog.kinds.length > 1}
-							<span class="text-muted-foreground">{kind.shortLabel}</span>
+					<currentMode.icon class="size-4 shrink-0" />
+					<span class="truncate">{modelLabel}</span>
+					<SlidersHorizontalIcon class="size-4 shrink-0" />
+				</Drawer.Trigger>
+				<Drawer.Content>
+					<Drawer.Header>
+						<Drawer.Title>Chat settings</Drawer.Title>
+					</Drawer.Header>
+					<div class="flex flex-col gap-4 px-4 pb-8">
+						<div class="flex flex-col gap-1.5">
+							<span class="text-muted-foreground text-xs font-medium">Tool approvals</span>
+							{@render modePicker('w-full justify-start [&>svg:last-child]:ms-auto')}
+						</div>
+						<div class="flex flex-col gap-1.5">
+							<span class="text-muted-foreground text-xs font-medium">Model</span>
+							{@render modelPicker('w-full justify-start [&>svg:last-child]:ms-auto')}
+						</div>
+						{#if effortLevels.length > 0}
+							<div class="flex flex-col gap-1.5">
+								<span class="text-muted-foreground text-xs font-medium">Effort</span>
+								{@render effortPicker('w-full justify-start [&>svg:last-child]:ms-auto')}
+							</div>
 						{/if}
-					</Select.Trigger>
-					<Select.Content>
-						{#each catalog.kinds as k, i (k.kind)}
-							{#if i > 0}
-								<Select.Separator />
-							{/if}
-							<Select.Group>
-								<Select.GroupHeading>{k.label}</Select.GroupHeading>
-								{#each k.models as m (m.id)}
-									<Select.Item value={`${k.kind}/${m.id}`} label={m.label}>{m.label}</Select.Item>
-								{/each}
-							</Select.Group>
-						{/each}
-					</Select.Content>
-				</Select.Root>
-				{#if effortLevels.length > 0}
-					<Select.Root
-						type="single"
-						value={effort}
-						onValueChange={(e) => {
-							efforts[kind.kind] = e;
-							save({ [kind.effortSetting]: e });
-						}}
-					>
-						<Select.Trigger size="sm" aria-label="Effort" class="rounded-full">
-							<span class="text-muted-foreground">Effort</span>
-							{capitalize(effort)}
-						</Select.Trigger>
-						<Select.Content>
-							{#each effortLevels as e (e)}
-								<Select.Item value={e} label={capitalize(e)}>{capitalize(e)}</Select.Item>
-							{/each}
-						</Select.Content>
-					</Select.Root>
-				{/if}
+					</div>
+				</Drawer.Content>
+			</Drawer.Root>
+			<div class="ml-auto flex items-center gap-2">
+				<div class="hidden items-center gap-2 sm:flex">
+					{@render modelPicker('rounded-full')}
+					{#if effortLevels.length > 0}
+						{@render effortPicker('rounded-full')}
+					{/if}
+				</div>
 				<InputGroup.Button
 					type="submit"
 					variant="default"

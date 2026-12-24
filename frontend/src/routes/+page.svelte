@@ -33,10 +33,6 @@
 	});
 </script>
 
-<svelte:head>
-	<title>ave</title>
-</svelte:head>
-
 <div class="flex min-h-dvh items-center justify-center px-4">
 	<form
 		class="flex w-full max-w-sm flex-col gap-4"
