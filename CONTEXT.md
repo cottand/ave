@@ -61,6 +61,11 @@
   `browser` tool driving Vercel's agent-browser CLI in the chat's machine.
   - It installs agent-browser (pinned `browser.Version`) under `~/.ave/agent-browser` on first use, plus Chrome for
     Testing, and its system libraries when sudo works.
+  - To look less automated (`browser.Setup`, a shell prelude to every command), it runs headed under Xvfb when the
+    machine has it (installed with apt when sudo works; otherwise headless, whose User-Agent says `HeadlessChrome`).
+    It also hides `navigator.webdriver`, opens a 1920×1080 window, and uses the configured locale and time zone
+    (`sandbox.browser.*`). A persistent profile in `~/.ave/browser-profile` keeps cookies and logins across turns and
+    restarts.
   - Actions use element refs from `snapshot -i`, or CSS-pixel coordinates from a screenshot. Actions that change the
     page return a fresh snapshot.
   - `screenshot` returns a JPEG image part. Tools with image results are Eino `EnhancedInvokableTool`s, gated by

@@ -33,7 +33,8 @@ const browserDesc = "Drive a real browser on the chat's Linux machine. Typical f
 const BrowserPrompt = `You have a browser on the machine (the browser tool), which the user can watch live beside ` +
 	`the chat. Prefer it over fetching pages with the shell when a page needs JavaScript, interaction or looking at. ` +
 	`If a page needs the user, e.g. to log in or solve a captcha, ask them to take control of the browser and to ` +
-	`hand it back when done. The browser closes when the machine idles, so reopen pages if it was reset.`
+	`hand it back when done. The browser closes when the machine idles, so reopen pages if it was reset; its ` +
+	`cookies and logins are kept.`
 
 // changesPage are actions after which a fresh snapshot is returned.
 var changesPage = map[string]bool{
@@ -59,13 +60,14 @@ type BrowserInput struct {
 type Browser struct {
 	provider sandbox.Provider
 	lease    *browser.Lease
+	setup    string
 
 	mu        sync.Mutex
 	installed map[string]bool
 }
 
-func NewBrowser(provider sandbox.Provider, lease *browser.Lease) *Browser {
-	return &Browser{provider: provider, lease: lease, installed: map[string]bool{}}
+func NewBrowser(provider sandbox.Provider, lease *browser.Lease, opts browser.Options) *Browser {
+	return &Browser{provider: provider, lease: lease, setup: browser.Setup(opts), installed: map[string]bool{}}
 }
 
 var _ tool.EnhancedInvokableTool = (*Browser)(nil)
@@ -235,7 +237,7 @@ func (b *Browser) screenshot(ctx context.Context, env sandbox.Environment, annot
 
 // run executes a browser command; a failure is an error the model sees.
 func (b *Browser) run(ctx context.Context, env sandbox.Environment, command string) (string, error) {
-	res, err := env.Exec(ctx, sandbox.ExecRequest{Command: command, Env: browser.Env, Timeout: browserTimeout})
+	res, err := env.Exec(ctx, sandbox.ExecRequest{Command: b.setup + command, Env: browser.Env, Timeout: browserTimeout})
 	if err != nil {
 		return "", err
 	}

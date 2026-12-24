@@ -79,6 +79,17 @@ type Sandbox struct {
 	// Kind is "none" or "sprites".
 	Kind    string  `mapstructure:"kind"`
 	Sprites Sprites `mapstructure:"sprites"`
+	Browser Browser `mapstructure:"browser"`
+}
+
+// Browser shapes how the agent's browser presents itself to sites.
+type Browser struct {
+	// Locale is the browser's language, e.g. en-US.
+	Locale string `mapstructure:"locale"`
+	// Timezone is an IANA zone, e.g. Europe/London; empty keeps the machine's
+	// (UTC on Sprites). Matching where the traffic appears to come from looks
+	// less automated.
+	Timezone string `mapstructure:"timezone"`
 }
 
 type Sprites struct {
@@ -143,6 +154,8 @@ func New() *viper.Viper {
 	v.SetDefault("sandbox.sprites.max_cpus", 2)
 	v.SetDefault("sandbox.sprites.max_ram_gb", 4)
 	v.SetDefault("sandbox.sprites.idle_timeout", time.Minute)
+	v.SetDefault("sandbox.browser.locale", "en-US")
+	v.SetDefault("sandbox.browser.timezone", "")
 
 	v.SetEnvPrefix("ave")
 

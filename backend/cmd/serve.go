@@ -265,7 +265,10 @@ func newTools(ctx context.Context, cfg config.Config, provider sandbox.Provider,
 		return nil, "", fmt.Errorf("creating sandbox tools: %w", err)
 	}
 	agentTools = append(agentTools, sandboxTools...)
-	agentTools = append(agentTools, tools.NewBrowser(provider, lease))
+	agentTools = append(agentTools, tools.NewBrowser(provider, lease, browser.Options{
+		Locale:   cfg.Sandbox.Browser.Locale,
+		Timezone: cfg.Sandbox.Browser.Timezone,
+	}))
 	prompt += "\n\n" + tools.SandboxPrompt + "\n\n" + tools.BrowserPrompt
 	return agentTools, prompt, nil
 }

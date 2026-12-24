@@ -40,6 +40,7 @@ func fakeAgentBrowser(t *testing.T) (log string) {
 	}
 	script := `#!/bin/sh
 { for a in "$@"; do printf '%s\n' "$a"; done; echo ---; } >> ` + log + `
+printf 'profile=%s\nargs=%s\ntz=%s\n' "$AGENT_BROWSER_PROFILE" "$AGENT_BROWSER_ARGS" "$TZ" > ` + filepath.Join(home, "env.log") + `
 case "$1" in
   snapshot) echo '- button "Go" [ref=e1]' ;;
   screenshot) for a in "$@"; do last="$a"; done; cp ` + jpeg + ` "$last"; echo '[1] button "Go"' ;;
@@ -55,7 +56,8 @@ esac
 func newBrowserTool(t *testing.T) (*Browser, *browser.Lease, context.Context) {
 	t.Helper()
 	lease := browser.NewLease()
-	return NewBrowser(&local.Provider{Root: t.TempDir()}, lease), lease, sandbox.WithChat(t.Context(), "chat_1")
+	opts := browser.Options{Locale: "fr-FR", Timezone: "Europe/Paris"}
+	return NewBrowser(&local.Provider{Root: t.TempDir()}, lease, opts), lease, sandbox.WithChat(t.Context(), "chat_1")
 }
 
 func runBrowser(t *testing.T, b *Browser, ctx context.Context, in BrowserInput) *schema.ToolResult {
@@ -151,5 +153,22 @@ func TestBrowserMissingArguments(t *testing.T) {
 	args, _ := json.Marshal(BrowserInput{Action: "open"})
 	if _, err := b.InvokableRun(ctx, &schema.ToolArgument{Text: string(args)}); err == nil || !strings.Contains(err.Error(), "needs url") {
 		t.Fatalf("open without a url should fail clearly, got %v", err)
+	}
+}
+
+func TestBrowserLaunchSettings(t *testing.T) {
+	log := fakeAgentBrowser(t)
+	b, _, ctx := newBrowserTool(t)
+	runBrowser(t, b, ctx, BrowserInput{Action: "snapshot"})
+
+	got, err := os.ReadFile(filepath.Join(filepath.Dir(log), "env.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "profile=" + filepath.Join(os.Getenv("HOME"), ".ave", "browser-profile") + "\n" +
+		"args=--disable-blink-features=AutomationControlled\n--window-size=1920,1080\n--lang=fr-FR\n--accept-lang=fr-FR,fr\n" +
+		"tz=Europe/Paris\n"
+	if string(got) != want {
+		t.Fatalf("agent-browser env:\n%s\nwant\n%s", got, want)
 	}
 }

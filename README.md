@@ -41,6 +41,8 @@ with dots as underscores: `agent.claude.model` is `AVE_AGENT_CLAUDE_MODEL`.
 | `AVE_SANDBOX_SPRITES_MAX_CPUS` | `2` | CPUs of a new Sprite. |
 | `AVE_SANDBOX_SPRITES_MAX_RAM_GB` | `4` | Memory of a new Sprite, in GB. |
 | `AVE_SANDBOX_SPRITES_IDLE_TIMEOUT` | `1m` | Idle time before a Sprite is stopped (it wakes on the next command). |
+| `AVE_SANDBOX_BROWSER_LOCALE` | `en-US` | Language of the agent's browser. |
+| `AVE_SANDBOX_BROWSER_TIMEZONE` | | Time zone of the agent's browser, e.g. `Europe/London`; empty keeps the machine's (UTC on Sprites). |
 | `ANTHROPIC_API_KEY` | | Claude API key, used when `AVE_AGENT_CLAUDE_API_KEY` is unset. Never passed to the CLI. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | | Subscription token the CLI reads; also makes the subscription agent available. |
 | `SPRITES_TOKEN` | | Sprites token, used when `AVE_SANDBOX_SPRITES_TOKEN` is unset. |

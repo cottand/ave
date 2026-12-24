@@ -46,7 +46,7 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
 - **More backends**: Docker/Podman (keyless dev), local VMs.
 - **Network policy and URLs**: restrict a Sprite's egress; expose its HTTP services in the UI.
 - **Browser follow-ups**:
-  - persistent browser profiles and logins (the browser resets when the Sprite warm-stops);
+  - an optional proxy (`--proxy`), e.g. through a home exit node: datacenter IPs are what strict bot checks block most;
   - tell the agent what the user did while they had control;
   - open the live view while a turn runs, not only once a browser step is recorded (needs live tool events);
   - ack pacing for slow links, forwarding the viewer's acks;
