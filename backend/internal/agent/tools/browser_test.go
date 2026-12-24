@@ -166,7 +166,7 @@ func TestBrowserLaunchSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "profile=" + filepath.Join(os.Getenv("HOME"), ".ave", "browser-profile") + "\n" +
-		"args=--disable-blink-features=AutomationControlled\n--window-size=1920,1080\n--lang=fr-FR\n--accept-lang=fr-FR,fr\n" +
+		"args=--disable-blink-features=AutomationControlled\n--window-size=960,1087\n--screen-info={1920x1200}\n--lang=fr-FR\n--accept-lang=fr-FR,fr\n" +
 		"tz=Europe/Paris\n"
 	if string(got) != want {
 		t.Fatalf("agent-browser env:\n%s\nwant\n%s", got, want)

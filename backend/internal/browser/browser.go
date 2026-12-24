@@ -67,11 +67,18 @@ type Options struct {
 
 // Setup is the shell prelude of every agent-browser command. It makes the
 // browser look less automated: headed under Xvfb when available (headless
-// Chrome announces itself in its User-Agent), without the webdriver flag, at a
-// common window size, and with a persistent profile so cookies and logins
+// Chrome announces itself in its User-Agent), without the webdriver flag, with
+// a plausible screen, and with a persistent profile so cookies and logins
 // carry over between turns. These apply when the browser launches.
 func Setup(o Options) string {
-	args := []string{"--disable-blink-features=AutomationControlled", "--window-size=1920,1080"}
+	args := []string{
+		"--disable-blink-features=AutomationControlled",
+		// Chrome's toolbar takes 87px, so this leaves a 960×1000 page, which
+		// fits the live view beside the chat. Headless Chrome reports an
+		// 800×600 screen unless told otherwise, smaller than the window.
+		"--window-size=960,1087",
+		"--screen-info={1920x1200}",
+	}
 	if o.Locale != "" {
 		// --lang alone doesn't reach navigator.languages or Accept-Language
 		// everywhere; --accept-lang does.
