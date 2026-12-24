@@ -8,14 +8,19 @@ import (
 	"net"
 	"net/http"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/components/tool"
 	"github.com/cottand/ave/internal/agent"
-	"github.com/cottand/ave/internal/agent/claude"
-	"github.com/cottand/ave/internal/agent/claudecli"
-	"github.com/cottand/ave/internal/agent/fake"
+	"github.com/cottand/ave/internal/agent/models/claude"
+	"github.com/cottand/ave/internal/agent/models/claudecli"
+	"github.com/cottand/ave/internal/agent/models/fake"
+	"github.com/cottand/ave/internal/agent/tools"
 	"github.com/cottand/ave/internal/config"
+	"github.com/cottand/ave/internal/sandbox/sprites"
 	"github.com/cottand/ave/internal/server"
 	"github.com/cottand/ave/internal/store"
 	"github.com/cottand/ave/internal/turns"
@@ -55,7 +60,7 @@ var serveCmd = &cobra.Command{
 		}
 		slog.Info("database ready", "path", cfg.Database.Path, "chat", chat.ID, "user", user.ID)
 
-		ag, err := newAgent(cfg.Agent)
+		ag, err := newAgent(ctx, cfg)
 		if err != nil {
 			return err
 		}
@@ -72,7 +77,6 @@ var serveCmd = &cobra.Command{
 			Agent:   ag,
 			Bot:     bot,
 			Hub:     hub,
-			System:  cfg.Agent.SystemPrompt,
 			Timeout: cfg.Agent.Timeout,
 		})
 		if err := runner.Start(ctx); err != nil {
@@ -82,7 +86,7 @@ var serveCmd = &cobra.Command{
 
 		srv := &http.Server{
 			Addr:    cfg.Listen.Addr(),
-			Handler: server.New(server.Options{Dev: dev, Store: st, User: user, Turns: runner, Hub: hub}),
+			Handler: server.New(server.Options{Dev: dev, Store: st, User: user, Turns: runner, Hub: hub, Catalog: ag.Catalog()}),
 			// Request contexts end on shutdown so long-lived event streams close.
 			BaseContext: func(net.Listener) context.Context { return ctx },
 		}
@@ -108,16 +112,99 @@ var serveCmd = &cobra.Command{
 	},
 }
 
-func newAgent(cfg config.Agent) (agent.Agent, error) {
-	switch cfg.Kind {
+func newAgent(ctx context.Context, cfg config.Config) (*agent.Agent, error) {
+	var (
+		m    model.AgenticModel
+		info agent.Info
+		err  error
+	)
+	var catalog agent.Catalog
+	switch cfg.Agent.Kind {
 	case "claude":
-		return claude.New(cfg.Claude), nil
+		info = agent.Info{Kind: "claude", Model: cfg.Agent.Claude.Model, BotName: "Claude"}
+		catalog = claudeCatalog("claude", cfg.Agent.Claude.Model)
+		m, err = claude.New(ctx, cfg.Agent.Claude)
 	case "claude-cli":
-		return claudecli.New(cfg.ClaudeCLI), nil
+		info = agent.Info{Kind: "claude-cli", Model: cfg.Agent.ClaudeCLI.Model, BotName: "Claude"}
+		catalog = claudeCatalog("claude-cli", cfg.Agent.ClaudeCLI.Model)
+		m, err = claudecli.New(ctx, cfg.Agent.ClaudeCLI)
 	case "fake":
-		return fake.New(), nil
+		info = agent.Info{Kind: "fake", Model: "echo", BotName: "Echo"}
+		catalog = agent.Catalog{Kind: "fake", Models: []agent.ModelChoice{{ID: "echo", Label: "Echo", Model: "echo"}}, DefaultModel: "echo"}
+		m = fake.NewEcho()
 	default:
-		return nil, fmt.Errorf("unknown agent.kind %q (want claude, claude-cli or fake)", cfg.Kind)
+		return nil, fmt.Errorf("unknown agent.kind %q (want claude, claude-cli or fake)", cfg.Agent.Kind)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("creating %s model: %w", cfg.Agent.Kind, err)
+	}
+
+	webSearch, err := tools.NewWebSearch(ctx, cfg.Tools.WebSearch.MaxResults)
+	if err != nil {
+		return nil, fmt.Errorf("creating web search tool: %w", err)
+	}
+	agentTools := []tool.BaseTool{webSearch}
+	prompt := cfg.Agent.SystemPrompt
+
+	switch cfg.Sandbox.Kind {
+	case "none", "":
+	case "sprites":
+		provider, err := sprites.New(cfg.Sandbox.Sprites)
+		if err != nil {
+			return nil, err
+		}
+		sandboxTools, err := tools.NewSandboxTools(provider)
+		if err != nil {
+			return nil, fmt.Errorf("creating sandbox tools: %w", err)
+		}
+		agentTools = append(agentTools, sandboxTools...)
+		prompt += "\n\n" + tools.SandboxPrompt
+		slog.Info("sandbox ready", "kind", "sprites", "namePrefix", cfg.Sandbox.Sprites.NamePrefix)
+	default:
+		return nil, fmt.Errorf("unknown sandbox.kind %q (want none or sprites)", cfg.Sandbox.Kind)
+	}
+
+	return agent.New(ctx, agent.Options{
+		Info:          info,
+		Catalog:       catalog,
+		Model:         m,
+		Tools:         agentTools,
+		SystemPrompt:  prompt,
+		MaxIterations: cfg.Agent.MaxIterations,
+	})
+}
+
+// claudeModels are the Claude models users can pick, newest first. Both the
+// API and the CLI take these full names.
+var claudeModels = []agent.ModelChoice{
+	{ID: "fable-5-1", Label: "Fable 5.1", Model: "claude-fable-5-1"},
+	{ID: "opus-5-6", Label: "Opus 5.6", Model: "claude-opus-5-6"},
+	{ID: "opus-5-5", Label: "Opus 5.5", Model: "claude-opus-5-5"},
+	{ID: "sonnet-5-6", Label: "Sonnet 5.6", Model: "claude-sonnet-5-6"},
+	{ID: "sonnet-5-5", Label: "Sonnet 5.5", Model: "claude-sonnet-5-5"},
+	{ID: "haiku-5-5", Label: "Haiku 5.5", Model: "claude-haiku-5-5"},
+}
+
+// claudeCatalog offers claudeModels with the configured model as the default,
+// adding it if it isn't one of them.
+func claudeCatalog(kind, configured string) agent.Catalog {
+	models := slices.Clone(claudeModels)
+	def := ""
+	for _, m := range models {
+		if m.Model == configured || m.ID == configured {
+			def = m.ID
+		}
+	}
+	if def == "" {
+		def = configured
+		models = append([]agent.ModelChoice{{ID: configured, Label: configured, Model: configured}}, models...)
+	}
+	return agent.Catalog{
+		Kind:          kind,
+		Models:        models,
+		DefaultModel:  def,
+		Efforts:       []string{"low", "medium", "high", "xhigh", "max"},
+		DefaultEffort: "medium",
 	}
 }
 

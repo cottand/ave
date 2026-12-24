@@ -13,6 +13,10 @@ if [[ -z "${AVE_AGENT_KIND:-}" ]]; then
 		export AVE_AGENT_KIND=fake
 	fi
 fi
+if [[ -z "${AVE_SANDBOX_KIND:-}" && -n "${SPRITES_TOKEN:-}" ]]; then
+	export AVE_SANDBOX_KIND=sprites
+fi
+export AVE_SANDBOX_SPRITES_NAME_PREFIX="${AVE_SANDBOX_SPRITES_NAME_PREFIX:-ave-dev}"
 
 (cd "$root/backend" && go run . serve --dev) &
 backend=$!

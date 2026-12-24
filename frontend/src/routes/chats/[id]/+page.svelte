@@ -2,9 +2,14 @@
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
+	import FilePenIcon from '@lucide/svelte/icons/file-pen';
+	import FileTextIcon from '@lucide/svelte/icons/file-text';
+	import SearchIcon from '@lucide/svelte/icons/search';
+	import TerminalIcon from '@lucide/svelte/icons/terminal';
+	import WrenchIcon from '@lucide/svelte/icons/wrench';
 	import MessageCircleDashedIcon from '@lucide/svelte/icons/message-circle-dashed';
 	import { invalidate } from '$app/navigation';
-	import { post, type Citation, type Turn } from '#lib/api.ts';
+	import { post, type Citation, type Step, type Turn } from '#lib/api.ts';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
@@ -12,6 +17,7 @@
 	import * as MessageScroller from '#lib/components/ui/message-scroller/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Trace from '#lib/components/ui/trace/index.js';
+	import Markdown from '#lib/components/markdown/markdown.svelte';
 	import Composer from './composer.svelte';
 	import type { PageProps } from './$types';
 
@@ -45,6 +51,43 @@
 		return citation.title || new URL(citation.url).hostname;
 	}
 </script>
+
+{#snippet steps(list: Step[])}
+	<Trace.Root>
+		{#each list as step, index (index)}
+			<Trace.Line>
+				<Trace.Icon>
+					{#if step.tool === 'web_search'}
+						<SearchIcon />
+					{:else if step.tool === 'shell'}
+						<TerminalIcon />
+					{:else if step.tool === 'read_file'}
+						<FileTextIcon />
+					{:else if step.tool === 'write_file' || step.tool === 'edit_file'}
+						<FilePenIcon />
+					{:else}
+						<WrenchIcon />
+					{/if}
+				</Trace.Icon>
+				<Trace.Title class="min-w-0 truncate">
+					{#if step.tool === 'web_search'}
+						Searched “{step.label}”
+					{:else if step.tool === 'shell'}
+						Ran <code class="font-mono text-xs">{step.label}</code>
+					{:else if step.tool === 'read_file'}
+						Read <code class="font-mono text-xs">{step.label}</code>
+					{:else if step.tool === 'write_file'}
+						Wrote <code class="font-mono text-xs">{step.label}</code>
+					{:else if step.tool === 'edit_file'}
+						Edited <code class="font-mono text-xs">{step.label}</code>
+					{:else}
+						{step.tool}: {step.label}
+					{/if}
+				</Trace.Title>
+			</Trace.Line>
+		{/each}
+	</Trace.Root>
+{/snippet}
 
 {#snippet sources(citations: Citation[])}
 	<Trace.Root>
@@ -121,14 +164,15 @@
 									{:else}
 										<Message.Root>
 											<Message.Content class="gap-3">
-												<Message.Header>{message.author.name}</Message.Header>
-												<Bubble.Root variant="ghost">
-													<Bubble.Content class="whitespace-pre-wrap">{message.text}</Bubble.Content>
-												</Bubble.Root>
+												<Message.Header class="px-0">{message.author.name}</Message.Header>
+												{#if message.steps.length > 0}
+													{@render steps(message.steps)}
+												{/if}
+												<Markdown content={message.text} class="min-w-0" />
 												{#if message.citations.length > 0}
 													{@render sources(message.citations)}
 												{/if}
-												<Message.Footer>
+												<Message.Footer class="px-0">
 													<time datetime={message.timestamp}>
 														{time.format(new Date(message.timestamp))}
 													</time>
@@ -181,7 +225,7 @@
 			{/if}
 		</div>
 		<div class="px-8 pb-8">
-			<Composer chatId={data.chatId} />
+			<Composer chatId={data.chatId} catalog={data.catalog} settings={data.settings} />
 		</div>
 	</div>
 </MessageScroller.Provider>

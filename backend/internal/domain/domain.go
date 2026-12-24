@@ -51,6 +51,9 @@ type UserMessage struct {
 	User      User
 	// TurnID is the turn answering this message, nil until a turn claims it.
 	TurnID *string `gorm:"size:64;index"`
+	// Model and Effort are what the user picked when sending.
+	Model  string `gorm:"size:255;not null;default:''"`
+	Effort string `gorm:"size:32;not null;default:''"`
 }
 
 type BotMessage struct {
@@ -63,6 +66,13 @@ type BotMessage struct {
 	Bot       Bot
 	TurnID    string     `gorm:"size:64;not null;index"`
 	Citations []Citation `gorm:"type:text;serializer:json"`
+	Steps     []Step     `gorm:"type:text;serializer:json"`
+}
+
+// Step is a tool call the bot made while writing a message.
+type Step struct {
+	Tool  string `json:"tool"`
+	Label string `json:"label"`
 }
 
 type Citation struct {
@@ -90,8 +100,10 @@ type Turn struct {
 	CacheReadTokens  int
 	CacheWriteTokens int
 	WebSearches      int
-	// Raw is the agent's unprocessed output, kept for faithful replay later.
-	Raw string `gorm:"type:text"`
+	// Messages is the JSON array of Eino messages the turn added to the
+	// conversation (tool calls, tool results, final answer), replayed to the
+	// model in later turns.
+	Messages string `gorm:"type:text"`
 }
 
 func (m *Chat) BeforeCreate(*gorm.DB) error        { setID(&m.ID, ChatIDName); return nil }
@@ -106,3 +118,15 @@ func setID(field *string, name string) {
 		*field = id.New(name)
 	}
 }
+
+// ChatSetting is one setting of a chat, such as the selected model. Keys are
+// dotted paths, e.g. "model.selected" or "models.claude-cli.effort.selected".
+type ChatSetting struct {
+	ChatID    string `gorm:"primaryKey;size:64"`
+	Chat      Chat
+	Key       string `gorm:"column:setting_key;primaryKey;size:255"`
+	Value     string `gorm:"column:setting_value;type:text;not null"`
+	UpdatedAt time.Time
+}
+
+func (ChatSetting) TableName() string { return "chat_setting" }

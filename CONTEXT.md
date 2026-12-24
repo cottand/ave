@@ -18,21 +18,54 @@
   kinds into one timeline sorted by timestamp.
 - **IDs** (`internal/id`): `<prefix>_<base58check(uuidv7)>`, with prefixes `chat`, `user`, `bot`, `usermsg`, `botmsg` and
   `turn`. IDs are set in GORM `BeforeCreate` hooks.
-- **Agents** (`internal/agent`): bot replies come from an `agent.Agent` adapter (`Reply(ctx, Request, emit) (Result,
-  error)`). Adapters are stateless: each call gets the full plain-text transcript. All boundary types are plain JSON data,
-  so adapters could later run out of process (e.g. as Wasm plugins). `agent.kind` selects one of:
-  - `claude`: Claude Messages API with an API key and its server-side web search (`internal/agent/claude`).
-  - `claude-cli`: runs the official `claude -p` on a Claude subscription, using `claude auth login` or a
-    `claude setup-token` token in `agent.claude_cli.oauth_token` (`internal/agent/claudecli`). It runs in an empty temp
-    dir with only WebSearch allowed, and API keys are removed from its environment.
-  - `fake`: echo (`internal/agent/fake`).
+- **Agents** (`internal/agent`): the bot runs on [Eino](https://github.com/cloudwego/eino) (v0.9, the Beta
+  `AgenticMessage` path). `agent.New` builds an `adk.NewTypedChatModelAgent[*schema.AgenticMessage]` from an Eino
+  model, the tools and the system prompt. Eino owns the tool loop, and middleware (e.g. summarization) can be added as
+  `Handlers`. A run's new messages (tool calls, tool results, final answer) are the turn's output. Sources come from the
+  reply's links that match `web_search` results (`internal/agent/sources`). `agent.kind` selects the model
+  (`internal/agent/models/...`):
+  - `claude`: eino-ext `agenticclaude` with an API key.
+  - `claude-cli`: the official `claude -p` on a Claude subscription, as a single-step Eino model (Hermes
+    `claude-subscription-directsdk` style):
+    - history is replayed as stdin stream-json frames, using `shouldQuery:false` and zero-turn acks;
+    - tools are injected through `CLAUDE_CODE_EXTRA_BODY`, and a hidden `ave claude-inert-mcp` subcommand lists them to
+      the CLI and refuses to run them;
+    - `--max-turns 1` and `--tools ""` stop the CLI after one model call;
+    - a loopback relay set as `ANTHROPIC_BASE_URL` forwards exactly one Messages request, strips the CLI's
+      `<system-reminder>` blocks, and captures the SSE response as the reply.
 
-  `dev.sh` picks `claude` when an API key is set and `fake` otherwise; set `AVE_AGENT_KIND=claude-cli` for the subscription. Web search is a Claude-internal detail for now; portable, self-owned tools come later.
+    It sets `CLAUDE_CODE_ENTRYPOINT=ave`, strips API keys and needs CLI ≥ 2.1.280. Login is `claude auth login`, or a
+    `claude setup-token` token in `agent.claude_cli.oauth_token`. Stdin replay is undocumented CLI behaviour: a CLI
+    update can break it, and `serve` checks the version.
+  - `fake`: echo, plus a scripted model for tests.
+
+  Tools (`internal/agent/tools`): `web_search` (DuckDuckGo, no key) for every model. Plugins would use Eino's types as
+  the boundary, with `AgenticMessage` JSON (its `Extra`/`any` fields serialize best-effort). `dev.sh` picks `claude`
+  when an API key is set and `fake` otherwise; set `AVE_AGENT_KIND=claude-cli` for the subscription.
+- **Sandbox** (`internal/sandbox`): a Linux machine per chat for the agent (Hermes "terminal backend" style).
+  - An `Environment` (`Exec`, `ReadFile`, `WriteFile`, `Workdir`) comes from a `Provider` that returns the chat's
+    environment, creating it on first use.
+  - The turn runner puts the chat ID in the context (`sandbox.WithChat`), and the tools in
+    `internal/agent/tools/sandbox.go` (`shell`, `read_file`, `write_file`, `edit_file`) look up the environment from it.
+  - `sandbox.kind`:
+    - `sprites`: Fly.io Sprites 2 via `sprites-go/v2`. One persistent Sprite per chat, named
+      `<name_prefix>-<hash of chat ID>`, created at 2 CPU / 4 GB and warm-stopped after 1 min idle. Commands run with `sh -lc`
+      over the exec WebSocket, so a timeout or a cancelled turn kills them on the Sprite. Reads go through exec, since
+      Sprites 2 has no read API.
+    - `none`: the default.
+  - `sandbox/local` exists only for tests. The Sprites token comes from `SPRITES_TOKEN` and never enters a Sprite.
+    `dev.sh` enables Sprites when `SPRITES_TOKEN` is set, with the name prefix `ave-dev`.
 - **Turns** (`internal/turns`): a turn is one agent run. It claims every unanswered user message in the chat, so messages
   sent while a turn runs are batched into the next one. One worker per chat runs turns in order. A turn records
-  status/error, agent and model, token usage and the adapter's raw output (stored for future faithful replay). Failed turns
+  status/error, agent and model, token usage, and the run's Eino messages as JSON. Later turns replay those messages, so
+  the model sees its earlier tool calls and results. Failed turns
   can be retried, and a new user message supersedes them. On startup, `running` turns are marked failed and pending work
   resumes. The transcript groups messages by turn, so a reply follows the messages it answered.
+- **Model and effort**: each agent kind has a catalog (`GET /api/agent`) of versioned models (`opus-5-6` → called as
+  `claude-opus-5-6`) and effort levels. A user message stores the model and effort it was sent with; a turn uses the
+  newest message's choice. The pickers' current selection is saved per chat in `chat_setting`, keyed on
+  `(chat_id, setting_key)`, with dotted keys: `model.selected` = `<kind>/<model id>`, and
+  `models.<kind>.effort.selected` for the effort.
 - **Live updates**: `GET /api/chats/:id/events` is an SSE stream of "changed" pings from an in-process hub. The page
   refetches messages and active turns on each ping and renders "Thinking…" and failure rows.
 - **Frontend**: SvelteKit 3 SPA (adapter-static, `ssr = false`). Config lives in `vite.config.ts` (there is no

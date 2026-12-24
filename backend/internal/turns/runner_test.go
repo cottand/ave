@@ -1,45 +1,24 @@
 package turns
 
 import (
-	"context"
 	"errors"
 	"path/filepath"
-	"sync"
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/cloudwego/eino/schema"
 	"github.com/cottand/ave/internal/agent"
+	"github.com/cottand/ave/internal/agent/models/fake"
 	"github.com/cottand/ave/internal/config"
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/store"
 )
 
-type scriptedAgent struct {
-	mu    sync.Mutex
-	calls []agent.Request
-	reply func(n int, req agent.Request) (agent.Result, error)
-}
+type reply = func(n int, input []*schema.AgenticMessage) (*schema.AgenticMessage, error)
 
-func (a *scriptedAgent) Info() agent.Info {
-	return agent.Info{Kind: "scripted", Model: "test", BotName: "Bot"}
-}
-
-func (a *scriptedAgent) Reply(_ context.Context, req agent.Request, _ func(agent.Event)) (agent.Result, error) {
-	a.mu.Lock()
-	a.calls = append(a.calls, req)
-	n := len(a.calls)
-	a.mu.Unlock()
-	return a.reply(n, req)
-}
-
-func (a *scriptedAgent) requests() []agent.Request {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return append([]agent.Request(nil), a.calls...)
-}
-
-func lastText(req agent.Request) string {
-	return req.Messages[len(req.Messages)-1].Text
+func lastText(input []*schema.AgenticMessage) string {
+	return agent.Text(input[len(input)-1])
 }
 
 type fixture struct {
@@ -47,10 +26,10 @@ type fixture struct {
 	chat   domain.Chat
 	user   domain.User
 	runner *Runner
-	agent  *scriptedAgent
+	model  *fake.Scripted
 }
 
-func setup(t *testing.T, reply func(n int, req agent.Request) (agent.Result, error)) *fixture {
+func setup(t *testing.T, fn reply) *fixture {
 	t.Helper()
 	ctx := t.Context()
 	st, err := store.Open(config.Database{Path: filepath.Join(t.TempDir(), "ave.db")})
@@ -73,9 +52,21 @@ func setup(t *testing.T, reply func(n int, req agent.Request) (agent.Result, err
 	if err != nil {
 		t.Fatal(err)
 	}
-	ag := &scriptedAgent{reply: reply}
+	model := &fake.Scripted{Reply: fn}
+	ag, err := agent.New(ctx, agent.Options{
+		Info:  agent.Info{Kind: "scripted", Model: "test", BotName: "Bot"},
+		Model: model,
+		Catalog: agent.Catalog{Kind: "scripted", Models: []agent.ModelChoice{
+			{ID: "sonnet-5-6", Model: "claude-sonnet-5-6"},
+			{ID: "opus-5-6", Model: "claude-opus-5-6"},
+		}},
+		MaxIterations: 5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := New(Options{Store: st, Agent: ag, Bot: bot, Hub: NewHub(), Timeout: time.Minute})
-	return &fixture{st: st, chat: chat, user: user, runner: r, agent: ag}
+	return &fixture{st: st, chat: chat, user: user, runner: r, model: model}
 }
 
 func (f *fixture) start(t *testing.T) {
@@ -87,7 +78,7 @@ func (f *fixture) start(t *testing.T) {
 
 func (f *fixture) send(t *testing.T, text string) {
 	t.Helper()
-	if _, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, text); err != nil {
+	if _, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, text, store.Choice{}); err != nil {
 		t.Fatal(err)
 	}
 	f.runner.Kick(f.chat.ID)
@@ -111,8 +102,8 @@ func (f *fixture) activeTurns(t *testing.T) []domain.Turn {
 	return ts
 }
 
-func echo(_ int, req agent.Request) (agent.Result, error) {
-	return agent.Result{Text: "re: " + lastText(req), Usage: agent.Usage{InputTokens: 3, OutputTokens: 2}}, nil
+func echo(_ int, input []*schema.AgenticMessage) (*schema.AgenticMessage, error) {
+	return agent.AssistantMessage("re: " + lastText(input)), nil
 }
 
 func TestReplies(t *testing.T) {
@@ -136,12 +127,12 @@ func TestReplies(t *testing.T) {
 func TestBatchesMessagesSentDuringTurn(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
-	f := setup(t, func(n int, req agent.Request) (agent.Result, error) {
+	f := setup(t, func(n int, input []*schema.AgenticMessage) (*schema.AgenticMessage, error) {
 		if n == 1 {
 			close(started)
 			<-release
 		}
-		return echo(n, req)
+		return echo(n, input)
 	})
 	f.start(t)
 
@@ -152,7 +143,7 @@ func TestBatchesMessagesSentDuringTurn(t *testing.T) {
 	close(release)
 	f.runner.Wait()
 
-	reqs := f.agent.requests()
+	reqs := f.model.Calls()
 	if len(reqs) != 2 {
 		t.Fatalf("expected 2 agent calls, got %d", len(reqs))
 	}
@@ -165,11 +156,11 @@ func TestBatchesMessagesSentDuringTurn(t *testing.T) {
 }
 
 func TestRetryFailedTurn(t *testing.T) {
-	f := setup(t, func(n int, req agent.Request) (agent.Result, error) {
+	f := setup(t, func(n int, input []*schema.AgenticMessage) (*schema.AgenticMessage, error) {
 		if n == 1 {
-			return agent.Result{}, errors.New("boom")
+			return nil, errors.New("boom")
 		}
-		return echo(n, req)
+		return echo(n, input)
 	})
 	f.start(t)
 	f.send(t, "hello")
@@ -199,11 +190,11 @@ func TestRetryFailedTurn(t *testing.T) {
 }
 
 func TestNewMessageSupersedesFailedTurn(t *testing.T) {
-	f := setup(t, func(n int, req agent.Request) (agent.Result, error) {
+	f := setup(t, func(n int, input []*schema.AgenticMessage) (*schema.AgenticMessage, error) {
 		if n == 1 {
-			return agent.Result{}, errors.New("boom")
+			return nil, errors.New("boom")
 		}
-		return echo(n, req)
+		return echo(n, input)
 	})
 	f.start(t)
 	f.send(t, "first")
@@ -216,7 +207,7 @@ func TestNewMessageSupersedesFailedTurn(t *testing.T) {
 	if ts := f.activeTurns(t); len(ts) != 0 {
 		t.Fatalf("failed turn should be superseded, got %+v", ts)
 	}
-	if got := lastText(f.agent.requests()[1]); got != "first\n\nsecond" {
+	if got := lastText(f.model.Calls()[1]); got != "first\n\nsecond" {
 		t.Fatalf("new turn should see both messages, got %q", got)
 	}
 	if err := f.st.RetryTurn(t.Context(), f.chat.ID, failed.ID); !errors.Is(err, store.ErrTurnNotRetryable) {
@@ -244,7 +235,7 @@ func TestStartRecoversTurns(t *testing.T) {
 	if len(ts) != 1 || ts[0].ID != running.ID || ts[0].Status != domain.TurnFailed {
 		t.Fatalf("running turn should be failed after restart, got %+v", ts)
 	}
-	if len(f.agent.requests()) != 0 {
+	if len(f.model.Calls()) != 0 {
 		t.Fatal("interrupted turn must not be re-run automatically")
 	}
 
@@ -260,7 +251,7 @@ func TestStartRecoversTurns(t *testing.T) {
 
 func TestStartResumesUnansweredMessages(t *testing.T) {
 	f := setup(t, echo)
-	if _, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, "sent before restart"); err != nil {
+	if _, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, "sent before restart", store.Choice{}); err != nil {
 		t.Fatal(err)
 	}
 	f.start(t)
@@ -269,5 +260,29 @@ func TestStartResumesUnansweredMessages(t *testing.T) {
 	msgs := f.messages(t)
 	if len(msgs) != 2 || msgs[1].Text != "re: sent before restart" {
 		t.Fatalf("unexpected messages: %+v", msgs)
+	}
+}
+
+func TestTurnUsesNewestMessagesChoice(t *testing.T) {
+	f := setup(t, echo)
+	ctx := t.Context()
+	for _, c := range []store.Choice{{Model: "sonnet-5-6", Effort: "low"}, {Model: "opus-5-6", Effort: "high"}} {
+		if _, err := f.st.AddUserMessage(ctx, f.chat.ID, f.user, "msg", c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.start(t)
+	f.runner.Wait()
+
+	if got := f.model.Choices(); !reflect.DeepEqual(got, []agent.Choice{{Model: "claude-opus-5-6", Effort: "high"}}) {
+		t.Fatalf("the batched turn should use the newest message's choice, got %+v", got)
+	}
+	turnID := f.messages(t)[0].TurnID
+	turn, err := f.st.GetTurn(ctx, turnID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if turn.Model != "claude-opus-5-6" {
+		t.Fatalf("turn.Model = %q", turn.Model)
 	}
 }

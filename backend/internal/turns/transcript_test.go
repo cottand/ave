@@ -1,13 +1,28 @@
 package turns
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 
+	"github.com/cloudwego/eino/schema"
 	"github.com/cottand/ave/internal/agent"
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/store"
 )
+
+type line struct {
+	Role schema.AgenticRoleType
+	Text string
+}
+
+func lines(msgs []*schema.AgenticMessage) []line {
+	out := make([]line, len(msgs))
+	for i, m := range msgs {
+		out[i] = line{m.Role, agent.Text(m)}
+	}
+	return out
+}
 
 func TestTranscript(t *testing.T) {
 	user := &domain.User{Name: "user"}
@@ -22,18 +37,48 @@ func TestTranscript(t *testing.T) {
 		{Text: "not claimed yet", User: user},
 	}
 
-	got := Transcript("be nice", msgs)
-	want := agent.Request{
-		System: "be nice",
-		Messages: []agent.Message{
-			{Role: agent.RoleUser, Text: "hi\n\nthere"},
-			{Role: agent.RoleAssistant, Text: "hello"},
-			{Role: agent.RoleUser, Text: "question"},
-			{Role: agent.RoleAssistant, Text: "answer"},
-			{Role: agent.RoleUser, Text: "sent while turn_2 ran"},
-		},
+	got := lines(Transcript(msgs, nil))
+	want := []line{
+		{schema.AgenticRoleTypeUser, "hi\n\nthere"},
+		{schema.AgenticRoleTypeAssistant, "hello"},
+		{schema.AgenticRoleTypeUser, "question"},
+		{schema.AgenticRoleTypeAssistant, "answer"},
+		{schema.AgenticRoleTypeUser, "sent while turn_2 ran"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestTranscriptReplaysStoredTurnMessages(t *testing.T) {
+	user := &domain.User{Name: "user"}
+	bot := &domain.Bot{Name: "bot"}
+	stored, err := json.Marshal([]*schema.AgenticMessage{
+		agent.ToolCallMessage("call_1", "web_search", `{"query":"go"}`),
+		{Role: schema.AgenticRoleTypeUser, ContentBlocks: []*schema.ContentBlock{schema.NewContentBlock(&schema.FunctionToolResult{
+			CallID:  "call_1",
+			Name:    "web_search",
+			Content: []*schema.FunctionToolResultContentBlock{{Type: schema.FunctionToolResultContentBlockTypeText, Text: &schema.UserInputText{Text: "results"}}},
+		})}},
+		agent.AssistantMessage("Go 1.27 is out."),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := []store.Message{
+		{Text: "what's new in go?", User: user, TurnID: "turn_1"},
+		{Text: "Go 1.27 is out.", Bot: bot, TurnID: "turn_1"},
+		{Text: "thanks", User: user, TurnID: "turn_2"},
+	}
+
+	got := Transcript(msgs, map[string]string{"turn_1": string(stored)})
+	if len(got) != 5 {
+		t.Fatalf("expected the stored tool call and result to be replayed, got %+v", lines(got))
+	}
+	if got[1].ContentBlocks[0].FunctionToolCall == nil || got[2].ContentBlocks[0].FunctionToolResult == nil {
+		t.Fatalf("tool call/result not replayed: %+v", lines(got))
+	}
+	if want := (line{schema.AgenticRoleTypeUser, "thanks"}); lines(got)[4] != want {
+		t.Fatalf("last line = %+v", lines(got)[4])
 	}
 }

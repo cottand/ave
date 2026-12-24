@@ -14,6 +14,7 @@ import (
 	"github.com/cottand/ave/internal/domain"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
@@ -58,6 +59,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		&domain.UserMessage{},
 		&domain.BotMessage{},
 		&domain.Turn{},
+		&domain.ChatSetting{},
 	)
 }
 
@@ -109,6 +111,9 @@ type Message struct {
 	User      *domain.User
 	Bot       *domain.Bot
 	Citations []domain.Citation
+	Steps     []domain.Step
+	// Choice is what a user message asked for.
+	Choice Choice
 	// TurnID is the turn that answered (user) or produced (bot) the message;
 	// empty for user messages no turn has claimed yet.
 	TurnID string
@@ -129,10 +134,10 @@ func (s *Store) ChatMessages(ctx context.Context, chatID string) ([]Message, err
 
 	msgs := make([]Message, 0, len(userMsgs)+len(botMsgs))
 	for _, m := range userMsgs {
-		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &m.User, TurnID: deref(m.TurnID)})
+		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &m.User, TurnID: deref(m.TurnID), Choice: Choice{Model: m.Model, Effort: m.Effort}})
 	}
 	for _, m := range botMsgs {
-		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, Bot: &m.Bot, Citations: m.Citations, TurnID: m.TurnID})
+		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, Bot: &m.Bot, Citations: m.Citations, Steps: m.Steps, TurnID: m.TurnID})
 	}
 	slices.SortFunc(msgs, func(a, b Message) int {
 		return cmp.Or(a.Timestamp.Compare(b.Timestamp), cmp.Compare(a.ID, b.ID))
@@ -140,17 +145,33 @@ func (s *Store) ChatMessages(ctx context.Context, chatID string) ([]Message, err
 	return msgs, nil
 }
 
-func (s *Store) AddUserMessage(ctx context.Context, chatID string, user domain.User, text string) (Message, error) {
+// Choice is the model and effort a user message asked for.
+type Choice struct {
+	Model  string
+	Effort string
+}
+
+func (s *Store) AddUserMessage(ctx context.Context, chatID string, user domain.User, text string, choice Choice) (Message, error) {
 	m := domain.UserMessage{
 		Timestamp: time.Now().UTC(),
 		Text:      text,
 		ChatID:    chatID,
 		UserID:    user.ID,
+		Model:     choice.Model,
+		Effort:    choice.Effort,
 	}
 	if err := s.db.WithContext(ctx).Create(&m).Error; err != nil {
 		return Message{}, err
 	}
-	return Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &user}, nil
+	return Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &user, Choice: choice}, nil
+}
+
+// TurnChoice is the choice of the newest message a turn answers.
+func (s *Store) TurnChoice(ctx context.Context, turnID string) (Choice, error) {
+	var m domain.UserMessage
+	err := s.db.WithContext(ctx).Select("model", "effort").
+		Where("turn_id = ?", turnID).Order("timestamp DESC, id DESC").First(&m).Error
+	return Choice{Model: m.Model, Effort: m.Effort}, err
 }
 
 var ErrTurnNotRetryable = errors.New("turn is not failed")
@@ -222,7 +243,8 @@ func (s *Store) StartTurn(ctx context.Context, turn *domain.Turn, info TurnAgent
 type TurnOutput struct {
 	Text      string
 	Citations []domain.Citation
-	Raw       string
+	Steps     []domain.Step
+	Messages  string
 
 	InputTokens      int
 	OutputTokens     int
@@ -242,19 +264,20 @@ func (s *Store) CompleteTurn(ctx context.Context, turn *domain.Turn, bot domain.
 			BotID:     bot.ID,
 			TurnID:    turn.ID,
 			Citations: out.Citations,
+			Steps:     out.Steps,
 		}
 		if err := tx.Create(&msg).Error; err != nil {
 			return err
 		}
 		turn.Status = domain.TurnSucceeded
 		turn.FinishedAt = &now
-		turn.Raw = out.Raw
+		turn.Messages = out.Messages
 		turn.InputTokens = out.InputTokens
 		turn.OutputTokens = out.OutputTokens
 		turn.CacheReadTokens = out.CacheReadTokens
 		turn.CacheWriteTokens = out.CacheWriteTokens
 		turn.WebSearches = out.WebSearches
-		return tx.Select("status", "finished_at", "raw", "input_tokens", "output_tokens",
+		return tx.Select("status", "finished_at", "messages", "input_tokens", "output_tokens",
 			"cache_read_tokens", "cache_write_tokens", "web_searches").Updates(turn).Error
 	})
 }
@@ -321,4 +344,52 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// TurnMessages returns the stored Eino messages of the chat's succeeded turns,
+// by turn ID.
+func (s *Store) TurnMessages(ctx context.Context, chatID string) (map[string]string, error) {
+	var turns []domain.Turn
+	err := s.db.WithContext(ctx).Select("id", "messages").
+		Where("chat_id = ? AND status = ?", chatID, domain.TurnSucceeded).
+		Find(&turns).Error
+	out := make(map[string]string, len(turns))
+	for _, t := range turns {
+		out[t.ID] = t.Messages
+	}
+	return out, err
+}
+
+func (s *Store) GetTurn(ctx context.Context, id string) (domain.Turn, error) {
+	var t domain.Turn
+	err := s.db.WithContext(ctx).First(&t, "id = ?", id).Error
+	return t, err
+}
+
+func (s *Store) ChatSettings(ctx context.Context, chatID string) (map[string]string, error) {
+	var settings []domain.ChatSetting
+	if err := s.db.WithContext(ctx).Where("chat_id = ?", chatID).Find(&settings).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(settings))
+	for _, st := range settings {
+		out[st.Key] = st.Value
+	}
+	return out, nil
+}
+
+// SetChatSettings creates or replaces the given settings of a chat.
+func (s *Store) SetChatSettings(ctx context.Context, chatID string, settings map[string]string) error {
+	if len(settings) == 0 {
+		return nil
+	}
+	now := time.Now().UTC()
+	rows := make([]domain.ChatSetting, 0, len(settings))
+	for k, v := range settings {
+		rows = append(rows, domain.ChatSetting{ChatID: chatID, Key: k, Value: v, UpdatedAt: now})
+	}
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "chat_id"}, {Name: "setting_key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"setting_value", "updated_at"}),
+	}).Create(&rows).Error
 }

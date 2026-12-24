@@ -1,47 +1,55 @@
 # TODOs
 
-Things we agreed to do later, roughly grouped. The v0 agent design is in `CONTEXT.md`.
+Things we agreed to do later, roughly grouped. The current agent design is in `CONTEXT.md`.
 
 ## Agents
 
-- **claude-cli relay optimisation**: the Hermes `claude-subscription-directsdk` plugin points `ANTHROPIC_BASE_URL` at
-  a loopback relay that:
-  - moves the "Today's date" line into the system prompt;
-  - strips the CLI's account-email reminder;
-  - places `cache_control` breakpoints;
-  - forwards only one upstream request per turn;
-  - reports the caller as itself rather than `sdk-cli` (measured ~1.7x slower usage-window burn under `sdk-cli`).
+- **claude-cli relay body rewrites** (Hermes `admission.py`), mostly for prompt-cache hits on the subscription:
+  - move the CLI's trailing "Today's date" line into its environment system message;
+  - drop the CLI's opening-turn context before ave's first user frame;
+  - pin `cache_control` breakpoints on content that recurs across steps;
+  - set `eager_input_streaming` on tools;
+  - gzip large bodies.
 
-  It only makes sense if subscription limits become a problem. It rewrites official-client traffic, so check
-  Anthropic's terms first.
-- **claude-cli fidelity**:
-  - Parse `--output-format stream-json` for structured citations instead of the inline "Sources:" text.
-  - Get a real web search count; the CLI's result `usage` reports 0.
-  - Find a lighter way to pass history than rendering the transcript into one prompt.
-- **More adapters**: OpenAI, ollama, Bedrock / Vertex (the Claude SDK has `bedrock` and `vertex` packages).
-- **Plugin system**: load third-party adapters as Wasm modules via wazero or Extism, not wasmer-go, which needs CGO. The
-  host must provide HTTP (with an allowlist) and config/secrets. Boundary types are already plain JSON for this.
+  ave currently strips only `<system-reminder>` blocks.
+- **claude-cli usage policy**: detect extra usage or overage (`rate_limit_event`, "third-party apps now draw from…")
+  and allow, notify or stop, as Hermes' `extra_usage` does. Retry with `resets_at`.
+- **claude-cli thinking replay**: replay signed thinking blocks verbatim (Hermes' carrier) when extended thinking is on.
+- **More models**: eino-ext OpenAI, ollama, Gemini; Bedrock / Vertex via `agenticclaude`.
+- **Plugin system**: load third-party models and tools as Wasm modules via wazero or Extism, not wasmer-go, which needs
+  CGO. The host must provide HTTP (with an allowlist) and config/secrets. The boundary is Eino's types, as JSON.
 - **Per-chat agent binding**: chats choose their bot/agent instead of one global `agent.*` config, possibly with several
   bots per chat.
 
 ## Tools and progress
 
-- **Self-owned tools (Hermes-style)**: portable `web_search` / `web_extract` with pluggable backends, replacing Claude's
-  server-side search, plus a tool abstraction shared by all adapters.
-- **Tool-use reporting**: emit `agent.Event`s (tool started/finished, search queries) and render them as Trace lines.
+- **More tools**: `web_extract` (fetch a page), plus pluggable search backends (SearXNG, Google, Bing via eino-ext).
+- **Live tool events**: publish tool calls over SSE while the turn runs (Eino agent events or callbacks), not only
+  after it ends.
 - **Streaming**: text deltas over SSE so replies render as they are written.
+
+## Sandbox
+
+- **Checkpoints**: `checkpoint` / `restore` tools (Sprites checkpoints capture the filesystem in about a second).
+- **Background processes**: a tool to start long-running jobs or services and check on them.
+- **Lifecycle**: delete a chat's Sprite with the chat; clean up Sprites idle for a long time.
+- **Approval**: optionally confirm commands in the chat via Eino interrupt/resume.
+- **More backends**: Docker/Podman (keyless dev), local VMs.
+- **Network policy and URLs**: restrict a Sprite's egress; expose its HTTP services in the UI.
 
 ## Conversation and context
 
-- **Faithful replay**: send stored raw provider output (`turns.raw`) back to the same provider instead of plain text,
-  together with prompt caching.
-- **Context management**: compress or summarise old turns once the transcript nears the context window (cf. Hermes'
-  `ContextEngine`: prune old tool output first, then summarise the middle, keeping the head and tail).
+- **Context management**: wire Eino's `summarization` and `reduction` middlewares, both generic over AgenticMessage, as
+  `Handlers`. Persist summaries across turns, since the middleware only rewrites the state of one run.
 - **Busy-input modes**: besides batching, interrupt-and-restart and steering the running turn.
 
 ## UI
 
-- **Markdown rendering** of bot replies (they currently show raw markdown).
+- **Trace for agent activity** (https://shadcn-svelte.com/docs/components/trace): render each turn's work as a full Trace,
+  not just the current one-line steps:
+  - a line per tool call with its status (running, error);
+  - collapsible tool input and output (e.g. shell output in a small CodeBlock);
+  - grouped by turn, updating live once tool events stream.
 - **Inline citations**: mark the cited spans rather than only a message-level sources list.
 
 ## Platform
