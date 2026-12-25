@@ -90,8 +90,9 @@ func TestReplyRunsToolLoop(t *testing.T) {
 	}
 
 	calls := model.Calls()
-	if calls[0][0].Role != schema.AgenticRoleTypeSystem || !strings.HasPrefix(agent.Text(calls[0][0]), "be nice\n\nCurrent date:") {
-		t.Fatalf("first model input should start with the system prompt, got %+v", calls[0][0])
+	if system := agent.Text(calls[0][0]); calls[0][0].Role != schema.AgenticRoleTypeSystem ||
+		!strings.HasPrefix(system, "be nice\n\n") || !strings.Contains(system, "<"+agent.MessageTag+">") {
+		t.Fatalf("first model input should be the system prompt and the message format, got %+v", calls[0][0])
 	}
 
 	encoded, err := json.Marshal(res.Messages)

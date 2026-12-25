@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
@@ -128,15 +127,16 @@ func (a *Agent) Catalog() Catalog {
 	return a.catalog
 }
 
-// withSystemPrompt prepends the system prompt and today's date. It replaces
+// withSystemPrompt prepends the system prompt and how user messages are
+// wrapped. It is the same on every turn, so that it can be cached. It replaces
 // Eino's default, which formats the instruction as a template and would choke
 // on literal braces.
 func withSystemPrompt(prompt string) adk.TypedGenModelInput[*schema.AgenticMessage] {
+	system := messageFormat
+	if prompt != "" {
+		system = prompt + "\n\n" + system
+	}
 	return func(_ context.Context, _ string, input *adk.TypedAgentInput[*schema.AgenticMessage]) ([]*schema.AgenticMessage, error) {
-		system := "Current date: " + time.Now().UTC().Format("Monday, 2 January 2006") + "."
-		if prompt != "" {
-			system = prompt + "\n\n" + system
-		}
 		return append([]*schema.AgenticMessage{schema.SystemAgenticMessage(system)}, input.Messages...), nil
 	}
 }

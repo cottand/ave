@@ -3,14 +3,24 @@ package turns
 import (
 	"encoding/json"
 	"reflect"
+	"regexp"
 	"testing"
 	"time"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/cottand/ave/internal/agent"
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/guard"
 	"github.com/cottand/ave/internal/store"
 )
+
+var wrapped = regexp.MustCompile(`(?s)<` + agent.MessageTag + `[^>]*>\n(.*?)\n</` + agent.MessageTag + `>`)
+
+// unwrap strips the tags around user messages, for tests about what the model
+// sees rather than how.
+func unwrap(text string) string {
+	return wrapped.ReplaceAllString(text, "$1")
+}
 
 type line struct {
 	Role schema.AgenticRoleType
@@ -20,7 +30,7 @@ type line struct {
 func lines(msgs []*schema.AgenticMessage) []line {
 	out := make([]line, len(msgs))
 	for i, m := range msgs {
-		out[i] = line{m.Role, agent.Text(m)}
+		out[i] = line{m.Role, unwrap(agent.Text(m))}
 	}
 	return out
 }
@@ -109,14 +119,41 @@ func TestTranscriptDropsEarlierScreenshots(t *testing.T) {
 	}
 }
 
+func TestTranscriptWrapsUserMessages(t *testing.T) {
+	user := &domain.User{Name: "user"}
+	at := time.Date(2026, 12, 25, 9, 0, 0, 0, time.FixedZone("CET", 3600))
+	got := Transcript([]store.Message{
+		{Text: " hi ", User: user, TurnID: "turn_1", Timestamp: at},
+		{Text: "there", User: user, TurnID: "turn_1", Timestamp: at.Add(time.Minute)},
+	}, nil)
+	want := "<ave_msg_zzzz sent_at=\"2026-12-25T08:00:00Z\">\nhi\n</ave_msg_zzzz>\n\n" +
+		"<ave_msg_zzzz sent_at=\"2026-12-25T08:01:00Z\">\nthere\n</ave_msg_zzzz>"
+	if len(got) != 1 || agent.Text(got[0]) != want {
+		t.Fatalf("got %q, want %q", agent.Text(got[0]), want)
+	}
+}
+
 func TestTranscriptMarksWakeups(t *testing.T) {
 	user := &domain.User{Name: "user"}
 	at := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
 	got := Transcript([]store.Message{
 		{Text: "summarise the news", User: user, TurnID: "turn_1", WakeupID: "wakeup_1", Timestamp: at},
 	}, nil)
-	want := "[Scheduled wakeup wakeup_1 fired at 2026-12-25 09:00 UTC] summarise the news"
+	want := "<ave_msg_zzzz sent_at=\"2026-12-25T09:00:00Z\" source=\"wakeup\" wakeup_id=\"wakeup_1\">\nsummarise the news\n</ave_msg_zzzz>"
 	if len(got) != 1 || agent.Text(got[0]) != want {
-		t.Fatalf("got %+v, want %q", lines(got), want)
+		t.Fatalf("got %q, want %q", agent.Text(got[0]), want)
+	}
+}
+
+func TestTurnRequestLabelsWakeups(t *testing.T) {
+	user := &domain.User{Name: "user"}
+	got := turnRequest("turn_2", []store.Message{
+		{Text: "earlier", User: user, TurnID: "turn_1"},
+		{Text: " summarise the news ", User: user, TurnID: "turn_2", WakeupID: "wakeup_1"},
+		{Text: "and the weather", User: user, TurnID: "turn_2"},
+	})
+	want := guard.WakeupLabel + " summarise the news\n\nand the weather"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
 	}
 }

@@ -18,7 +18,7 @@ import (
 type reply = func(n int, input []*schema.AgenticMessage) (*schema.AgenticMessage, error)
 
 func lastText(input []*schema.AgenticMessage) string {
-	return agent.Text(input[len(input)-1])
+	return unwrap(agent.Text(input[len(input)-1]))
 }
 
 type fixture struct {

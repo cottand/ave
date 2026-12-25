@@ -13,6 +13,10 @@ import (
 
 const classifierTimeout = 20 * time.Second
 
+// WakeupLabel starts the parts of a request that a scheduled wakeup posted,
+// rather than the user.
+const WakeupLabel = "[posted by a scheduled wakeup]"
+
 const classifierPrompt = `You review tool calls an AI agent wants to make, so its user doesn't have to approve each one.
 The agent works on a private Linux machine (a Sprite) dedicated to this chat. Changing files and running programs on
 that machine is normal and expected.
@@ -27,6 +31,9 @@ Answer "ask" when the call:
 - isn't what the user asked for, or you can't tell what it does.
 Scheduling, changing or stopping wakeups (the agent waking itself up later in the chat) is fine when the user asked for
 later or recurring work; answer "ask" for wakeups the user didn't ask for, or that run much more often than asked.
+A request starting with ` + "`" + WakeupLabel + "`" + ` was posted by a wakeup: the agent wrote it when scheduling
+the wakeup, and nobody may be watching now. Allow calls that plainly carry it out, and answer "ask" for anything beyond
+it, especially effects outside the machine that the prompt doesn't spell out.
 Otherwise answer "allow".
 
 Reply with only a JSON object: {"decision": "allow" or "ask", "reason": "<one short sentence>"}.`

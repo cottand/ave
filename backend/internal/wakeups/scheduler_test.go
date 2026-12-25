@@ -2,7 +2,6 @@ package wakeups
 
 import (
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -96,7 +95,7 @@ func TestDueWakeupIsAnswered(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if !strings.HasPrefix(seen, "[Scheduled wakeup "+w.ID+" fired at 2026-12-25 09:01 UTC] summarise the news") {
-		t.Fatalf("the model saw %q", seen)
+	if want := `<ave_msg_zzzz sent_at="2026-12-25T09:01:00Z" source="wakeup" wakeup_id="` + w.ID + "\">\nsummarise the news\n</ave_msg_zzzz>"; seen != want {
+		t.Fatalf("the model saw %q, want %q", seen, want)
 	}
 }

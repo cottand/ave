@@ -86,6 +86,11 @@
   the model sees its earlier tool calls and results. Failed turns
   can be retried, and a new user message supersedes them. On startup, `running` turns are marked failed and pending work
   resumes. The transcript groups messages by turn, so a reply follows the messages it answered.
+  - The model sees each user message wrapped as `<ave_msg_zzzz sent_at="<RFC 3339, UTC>">…</ave_msg_zzzz>`
+    (`agent.WrapUserText`). The unusual name avoids clashes with pasted code, and the same tag typed by the user is
+    escaped, in any case and spacing, so attributes can't be forged. The system prompt explains the tag and has no date or time, and the
+    attributes come only from stored messages, so a replayed transcript keeps its cached prefix. New metadata goes in
+    as attributes.
 - **Wakeups** (`internal/wakeups`, tools in `internal/agent/tools/wakeups.go`): the agent can wake itself up in a chat.
   - `chat_wakeups` rows hold a cron (`internal/schedule`: 5 fields or `@daily`/`@every`), its IANA time zone (default
     UTC), a prompt and a mode. Crons and zones are checked against strict patterns before parsing, so malformed input
@@ -98,7 +103,9 @@
     the chat's current model settings, and kicks the turn runner. A periodic wakeup then schedules its next match after
     now, so downtime fires it once, and it skips a run while its last message is unanswered. It doesn't deny pending
     approvals.
-  - The model sees `[Scheduled wakeup <id> fired at <time>] <prompt>`. The UI shows wakeup messages distinctly and the
+  - The safety classifier reads the turn's request from the database, labelling wakeup-posted messages
+    (`guard.WakeupLabel`), and is stricter about calls beyond what the wakeup's prompt asks.
+  - The model sees the prompt as a user message with `source="wakeup" wakeup_id="<id>"`. The UI shows wakeup messages distinctly and the
     active wakeups as header chips, which the user can stop (`PATCH /api/chats/:id/wakeups/:wakeupId`).
 - **Model and effort**: each agent kind has a catalog (`GET /api/agent`) of versioned models (`opus-5-6` → called as
   `claude-opus-5-6`) and effort levels. A user message stores the model and effort it was sent with; a turn uses the

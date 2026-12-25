@@ -246,19 +246,31 @@ func (r *Runner) policy(turn *domain.Turn, msgs []store.Message) (guard.Run, err
 	if err != nil {
 		return guard.Run{}, fmt.Errorf("loading rules: %w", err)
 	}
-	var request []string
-	for _, m := range msgs {
-		if m.User != nil && m.TurnID == turn.ID {
-			request = append(request, m.Text)
-		}
-	}
 	return guard.Run{
 		ChatID:  turn.ChatID,
 		TurnID:  turn.ID,
 		Mode:    mode,
 		Rules:   guard.Rules(rules),
-		Request: strings.Join(request, "\n\n"),
+		Request: turnRequest(turn.ID, msgs),
 	}, nil
+}
+
+// turnRequest is what a turn's messages ask for, for the classifier. Messages
+// a wakeup posted are labelled, since the agent wrote them when it scheduled
+// the wakeup and the user didn't type them now.
+func turnRequest(turnID string, msgs []store.Message) string {
+	var request []string
+	for _, m := range msgs {
+		if m.User == nil || m.TurnID != turnID {
+			continue
+		}
+		text := strings.TrimSpace(m.Text)
+		if m.WakeupID != "" {
+			text = guard.WakeupLabel + " " + text
+		}
+		request = append(request, text)
+	}
+	return strings.Join(request, "\n\n")
 }
 
 func (r *Runner) pause(ctx context.Context, turn *domain.Turn, res agent.Result) error {
@@ -351,14 +363,15 @@ func Transcript(msgs []store.Message, turnMsgs map[string]string) []*schema.Agen
 	return out
 }
 
-// userText is a user message as the model sees it. A wakeup's message says
-// so, since the user didn't just write it.
+// userText is a user message as the model sees it, with when it was sent. A
+// wakeup's message says so, since the user didn't just write it. It depends
+// only on the stored message, so that replayed history stays cacheable.
 func userText(m store.Message) string {
-	text := strings.TrimSpace(m.Text)
-	if m.WakeupID == "" {
-		return text
+	attrs := []agent.Attr{{Name: "sent_at", Value: m.Timestamp.UTC().Format(time.RFC3339)}}
+	if m.WakeupID != "" {
+		attrs = append(attrs, agent.Attr{Name: "source", Value: "wakeup"}, agent.Attr{Name: "wakeup_id", Value: m.WakeupID})
 	}
-	return fmt.Sprintf("[Scheduled wakeup %s fired at %s] %s", m.WakeupID, m.Timestamp.UTC().Format("2006-01-02 15:04 UTC"), text)
+	return agent.WrapUserText(strings.TrimSpace(m.Text), attrs...)
 }
 
 func toOutput(res agent.Result) (store.TurnOutput, error) {
