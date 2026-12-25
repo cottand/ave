@@ -75,6 +75,20 @@
 		}
 	}
 
+	function wakeupQuestion(a: Record<string, string>) {
+		const zone = a.timezone ? `, ${a.timezone}` : '';
+		if (a.repeat) return `Wake up on a schedule (${a.cron}${zone})?`;
+		if (a.delay) return `Wake up in ${a.delay}?`;
+		if (a.at) return `Wake up at ${new Date(a.at).toLocaleString()}?`;
+		return `Wake up once at the next ${a.cron}${zone}?`;
+	}
+
+	function wakeupChange(a: Record<string, string | boolean>) {
+		if (a.enabled === false) return 'Stop a wakeup?';
+		if (a.enabled === true) return 'Restart a wakeup?';
+		return 'Change a wakeup?';
+	}
+
 	function lines(s: string | undefined) {
 		return (s ?? '').replace(/\n$/, '').split('\n');
 	}
@@ -91,6 +105,10 @@
 			Edit <code class="font-mono text-xs">{args.path}</code>?
 		{:else if approval.tool === 'browser'}
 			<span class="min-w-0 break-all">{browserQuestion(args)}</span>
+		{:else if approval.tool === 'schedule_wakeup'}
+			{wakeupQuestion(args)}
+		{:else if approval.tool === 'update_wakeup'}
+			{wakeupChange(args)}
 		{:else}
 			Use <code class="font-mono text-xs">{approval.tool}</code>?
 		{/if}
@@ -111,6 +129,17 @@
 				{/each}
 			</CodeBlock.Content>
 		</CodeBlock.Root>
+	{:else if approval.tool === 'schedule_wakeup' || approval.tool === 'update_wakeup'}
+		{#if args.prompt}
+			<p class="bg-muted rounded-md px-3 py-2 whitespace-pre-wrap">{args.prompt}</p>
+		{/if}
+		{#if approval.tool === 'update_wakeup' && (args.cron || args.timezone)}
+			<p class="text-muted-foreground text-xs">
+				New schedule:
+				{#if args.cron}<code class="font-mono">{args.cron}</code>{/if}
+				{args.timezone ?? ''}
+			</p>
+		{/if}
 	{:else if approval.tool === 'browser'}
 		{#if args.action === 'eval'}
 			<MarkdownCode code={args.expression ?? ''} language="javascript" />

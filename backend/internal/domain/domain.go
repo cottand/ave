@@ -15,6 +15,7 @@ const (
 	BotMessageIDName  = "botmsg"
 	TurnIDName        = "turn"
 	ApprovalIDName    = "approval"
+	WakeupIDName      = "wakeup"
 )
 
 type TurnStatus string
@@ -60,6 +61,8 @@ type UserMessage struct {
 	Kind   string `gorm:"size:64;not null;default:''"`
 	Model  string `gorm:"size:255;not null;default:''"`
 	Effort string `gorm:"size:32;not null;default:''"`
+	// WakeupID is the wakeup that posted the message, nil when the user wrote it.
+	WakeupID *string `gorm:"size:64;index"`
 }
 
 type BotMessage struct {
@@ -187,3 +190,44 @@ type TurnCheckpoint struct {
 }
 
 func (m *ToolApproval) BeforeCreate(*gorm.DB) error { setID(&m.ID, ApprovalIDName); return nil }
+
+type WakeupMode string
+
+const (
+	// WakeupPeriodic fires at every match of its cron.
+	WakeupPeriodic WakeupMode = "periodic"
+	// WakeupPeriodicDisabled used to fire periodically and has been stopped.
+	WakeupPeriodicDisabled WakeupMode = "periodic_disabled"
+	// WakeupOneOffPending fires at the next match of its cron, then completes.
+	WakeupOneOffPending   WakeupMode = "one_off_pending"
+	WakeupOneOffCompleted WakeupMode = "one_off_completed"
+	// WakeupOneOffCancelled was stopped before it fired.
+	WakeupOneOffCancelled WakeupMode = "one_off_cancelled"
+)
+
+// Active is whether the wakeup will still fire.
+func (m WakeupMode) Active() bool {
+	return m == WakeupPeriodic || m == WakeupOneOffPending
+}
+
+// ChatWakeup makes the agent wake itself up in a chat: at its cron, Prompt is
+// posted to the chat as a message and the agent answers it. Rows are kept
+// after they stop firing.
+type ChatWakeup struct {
+	ID     string `gorm:"primaryKey;size:64"`
+	ChatID string `gorm:"size:64;not null;index"`
+	Chat   Chat
+	// Cron is a 5-field cron or a descriptor such as @daily, in Timezone.
+	Cron string `gorm:"size:255;not null"`
+	// Timezone is the IANA zone the cron is in, e.g. Europe/Madrid.
+	Timezone string     `gorm:"size:64;not null;default:'UTC'"`
+	Mode     WakeupMode `gorm:"size:32;not null"`
+	Prompt   string     `gorm:"type:text;not null"`
+	// NextRunAt is when it fires next; nil once it no longer fires.
+	NextRunAt *time.Time `gorm:"index"`
+	LastRunAt *time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func (m *ChatWakeup) BeforeCreate(*gorm.DB) error { setID(&m.ID, WakeupIDName); return nil }

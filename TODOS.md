@@ -60,6 +60,8 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
 
 ## UI
 
+- **Wakeup follow-ups**: notify the user (push or email) when a wakeup's turn needs approval or finishes while they're
+  away; describe crons in words in the UI ("every weekday at 9:00").
 - **Trace for agent activity** (https://shadcn-svelte.com/docs/components/trace): render each turn's work as a full Trace,
   not just the current one-line steps:
   - a line per tool call with its status (running, error);

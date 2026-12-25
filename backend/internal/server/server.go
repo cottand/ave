@@ -91,6 +91,8 @@ func New(opts Options) *gin.Engine {
 	api.POST("/chats/:id/turns/:turnId/retry", h.retryTurn)
 	api.GET("/chats/:id/events", h.events)
 	api.GET("/chats/:id/browser/stream", h.browserStream)
+	api.GET("/chats/:id/wakeups", h.chatWakeups)
+	api.PATCH("/chats/:id/wakeups/:wakeupId", h.updateWakeup)
 	api.GET("/chats/:id/turns/:turnId/screenshots/:callId", h.screenshot)
 
 	if assets := web.FS(); assets != nil {
@@ -151,6 +153,8 @@ type messageJSON struct {
 	Steps     []domain.Step     `json:"steps"`
 	// TurnID is the turn that produced a bot message.
 	TurnID string `json:"turnId,omitempty"`
+	// WakeupID is the wakeup that posted a "wakeup" message.
+	WakeupID string `json:"wakeupId,omitempty"`
 	// AgentKind, Model and Effort are what a user message asked for.
 	AgentKind string `json:"agentKind,omitempty"`
 	Model     string `json:"model,omitempty"`
@@ -543,6 +547,9 @@ func toMessageJSON(m store.Message) messageJSON {
 	}
 	if m.User != nil {
 		out.Kind = "user"
+		if m.WakeupID != "" {
+			out.Kind, out.WakeupID = "wakeup", m.WakeupID
+		}
 		out.AgentKind, out.Model, out.Effort = m.Choice.Kind, m.Choice.Model, m.Choice.Effort
 		out.Author = authorJSON{ID: m.User.ID, Name: m.User.Name}
 	} else {

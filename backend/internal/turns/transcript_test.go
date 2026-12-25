@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/cottand/ave/internal/agent"
@@ -105,5 +106,17 @@ func TestTranscriptDropsEarlierScreenshots(t *testing.T) {
 	c := got[2].ContentBlocks[0].FunctionToolResult.Content[0]
 	if c.Image != nil || c.Text == nil || c.Text.Text != "[screenshot from an earlier turn]" {
 		t.Fatalf("earlier screenshots should be replaced by a note, got %+v", c)
+	}
+}
+
+func TestTranscriptMarksWakeups(t *testing.T) {
+	user := &domain.User{Name: "user"}
+	at := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	got := Transcript([]store.Message{
+		{Text: "summarise the news", User: user, TurnID: "turn_1", WakeupID: "wakeup_1", Timestamp: at},
+	}, nil)
+	want := "[Scheduled wakeup wakeup_1 fired at 2026-12-25 09:00 UTC] summarise the news"
+	if len(got) != 1 || agent.Text(got[0]) != want {
+		t.Fatalf("got %+v, want %q", lines(got), want)
 	}
 }

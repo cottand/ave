@@ -310,14 +310,38 @@ func step(call *schema.FunctionToolCall) Step {
 	if call.Name == "browser" {
 		return Step{CallID: call.CallID, Tool: call.Name, Label: browserLabel(args)}
 	}
+	if call.Name == "schedule_wakeup" {
+		return Step{CallID: call.CallID, Tool: call.Name, Label: wakeupLabel(args)}
+	}
 	label := call.Name
-	for _, key := range []string{"query", "command", "url", "path"} {
+	for _, key := range []string{"query", "command", "url", "path", "id"} {
 		if s, ok := args[key].(string); ok && strings.TrimSpace(s) != "" {
 			label = s
 			break
 		}
 	}
 	return Step{CallID: call.CallID, Tool: call.Name, Label: label}
+}
+
+// wakeupLabel is when a wakeup was scheduled for, e.g. "in 20m",
+// "at 2026-12-25T18:00:00Z" or "every 0 9 * * * in Europe/Madrid".
+func wakeupLabel(args map[string]any) string {
+	str := func(k string) string { s, _ := args[k].(string); return strings.TrimSpace(s) }
+	repeat, _ := args["repeat"].(bool)
+	cron := str("cron")
+	if tz := str("timezone"); tz != "" {
+		cron += " in " + tz
+	}
+	switch {
+	case repeat:
+		return "every " + cron
+	case str("delay") != "":
+		return "in " + str("delay")
+	case str("at") != "":
+		return "at " + str("at")
+	default:
+		return "at " + cron
+	}
 }
 
 // browserLabel is the action and its target, e.g. "open example.com" or

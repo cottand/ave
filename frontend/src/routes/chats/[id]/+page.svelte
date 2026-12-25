@@ -1,4 +1,5 @@
 <script lang="ts">
+	import AlarmClockIcon from '@lucide/svelte/icons/alarm-clock';
 	import AppWindowIcon from '@lucide/svelte/icons/app-window';
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
@@ -13,7 +14,18 @@
 	import { goto, invalidate } from '$app/navigation';
 	import { forgetName } from '#lib/session.ts';
 	import XIcon from '@lucide/svelte/icons/x';
-	import { del, post, type Citation, type Message as ChatMessage, type Rule, type Step, type Turn } from '#lib/api.ts';
+	import {
+		del,
+		patchJSON,
+		post,
+		type Citation,
+		type Message as ChatMessage,
+		type Rule,
+		type Step,
+		type Turn,
+		type Wakeup
+	} from '#lib/api.ts';
+	import { clock, relativeTime } from '#lib/clock.svelte.ts';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Drawer from '#lib/components/ui/drawer/index.js';
@@ -136,6 +148,27 @@
 		return `/api/chats/${chatId}/turns/${message.turnId}/screenshots/${step.callId}`;
 	}
 
+	async function stopWakeup(wakeup: Wakeup) {
+		try {
+			await patchJSON(`/api/chats/${chatId}/wakeups/${wakeup.id}`, { enabled: false });
+		} finally {
+			await invalidate('app:chat');
+		}
+	}
+
+	function wakeupWhen(wakeup: Wakeup) {
+		const cron = wakeup.timezone === 'UTC' ? wakeup.cron : `${wakeup.cron} ${wakeup.timezone}`;
+		if (!wakeup.nextRunAt) return cron;
+		const next = relativeTime(new Date(wakeup.nextRunAt), clock.now);
+		return wakeup.mode === 'periodic' ? `${cron}, next ${next}` : next;
+	}
+
+	// periodicStep splits a step label such as "every 0 9 * * * in Europe/Madrid".
+	function periodicStep(label: string) {
+		const [, cron, zone] = label.match(/^every (.+?)(?: in (\S+))?$/) ?? [];
+		return cron ? { cron, zone } : null;
+	}
+
 	function sourceLabel(citation: Citation) {
 		return citation.title || new URL(citation.url).hostname;
 	}
@@ -156,6 +189,8 @@
 						<FilePenIcon />
 					{:else if step.tool === 'browser'}
 						<AppWindowIcon />
+					{:else if step.tool.endsWith('_wakeup') || step.tool === 'list_wakeups'}
+						<AlarmClockIcon />
 					{:else}
 						<WrenchIcon />
 					{/if}
@@ -173,6 +208,15 @@
 						Edited <code class="font-mono text-xs">{step.label}</code>
 					{:else if step.tool === 'browser'}
 						{browserStep(step.label)}
+					{:else if step.tool === 'schedule_wakeup' && periodicStep(step.label)}
+						Scheduled a wakeup every <code class="font-mono text-xs">{periodicStep(step.label)?.cron}</code>
+						{periodicStep(step.label)?.zone ? `in ${periodicStep(step.label)?.zone}` : ''}
+					{:else if step.tool === 'schedule_wakeup'}
+						Scheduled a wakeup {step.label}
+					{:else if step.tool === 'update_wakeup'}
+						Changed a wakeup
+					{:else if step.tool === 'list_wakeups'}
+						Checked its wakeups
 					{:else}
 						{step.tool}: {step.label}
 					{/if}
@@ -283,6 +327,28 @@
 						{/each}
 					</div>
 				{/if}
+				{#if data.wakeups.length > 0}
+					<div class="text-muted-foreground flex flex-wrap items-center gap-1.5 pt-1 text-xs">
+						Wakes up:
+						{#each data.wakeups as wakeup (wakeup.id)}
+							<span
+								class="border-border inline-flex items-center gap-1 rounded-full border py-0.5 ps-2 pe-1"
+								title={wakeup.prompt}
+							>
+								<AlarmClockIcon class="size-3 shrink-0" />
+								<span class="max-w-64 truncate">{wakeupWhen(wakeup)}: {wakeup.prompt}</span>
+								<button
+									type="button"
+									class="hover:text-foreground rounded-full p-0.5"
+									aria-label={`Stop the wakeup “${wakeup.prompt}”`}
+									onclick={() => stopWakeup(wakeup)}
+								>
+									<XIcon class="size-3" />
+								</button>
+							</span>
+						{/each}
+					</div>
+				{/if}
 			</div>
 			<div class="min-h-0 flex-1">
 				{#if data.messages.length === 0}
@@ -301,7 +367,26 @@
 							<MessageScroller.Content class="gap-6 px-4 py-0 sm:px-8">
 								{#each data.messages as message (message.id)}
 									<MessageScroller.Item messageId={message.id}>
-										{#if message.kind === 'user'}
+										{#if message.kind === 'wakeup'}
+											<Message.Root align="end" class="group/message">
+												<Message.Content>
+													<Bubble.Root align="end" variant="outline">
+														<Bubble.Content class="border">
+															<div class="text-muted-foreground flex items-center gap-1.5 text-xs">
+																<AlarmClockIcon class="size-3.5" />
+																Scheduled wakeup
+															</div>
+															<div class="whitespace-pre-wrap">{message.text}</div>
+														</Bubble.Content>
+													</Bubble.Root>
+													<Message.Footer
+														class="opacity-0 transition-opacity group-focus-within/message:opacity-100 group-hover/message:opacity-100 [@media(hover:none)]:opacity-100"
+													>
+														<Timestamp iso={message.timestamp} />
+													</Message.Footer>
+												</Message.Content>
+											</Message.Root>
+										{:else if message.kind === 'user'}
 											<Message.Root align="end" class="group/message">
 												<Message.Content>
 													<Bubble.Root align="end" variant="muted">

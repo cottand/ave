@@ -15,7 +15,8 @@ export type ChatDetail = {
 
 export type Message = {
 	id: string;
-	kind: 'user' | 'bot';
+	// A wakeup message was posted by one of the agent's scheduled wakeups.
+	kind: 'user' | 'bot' | 'wakeup';
 	timestamp: string;
 	text: string;
 	author: { id: string; name: string };
@@ -23,6 +24,7 @@ export type Message = {
 	steps: Step[];
 	// turnId is the turn that produced a bot message.
 	turnId?: string;
+	wakeupId?: string;
 	model?: string;
 	effort?: string;
 };
@@ -87,6 +89,19 @@ export type Rule = {
 	arguments: string;
 };
 
+// Wakeup makes the agent wake itself up in the chat at a cron.
+export type Wakeup = {
+	id: string;
+	cron: string;
+	// timezone is the IANA zone the cron is in.
+	timezone: string;
+	mode: 'periodic' | 'periodic_disabled' | 'one_off_pending' | 'one_off_completed' | 'one_off_cancelled';
+	prompt: string;
+	nextRunAt?: string;
+	lastRunAt?: string;
+	createdAt: string;
+};
+
 export async function getJSON<T>(fetch: typeof globalThis.fetch, url: string): Promise<T> {
 	const res = await fetch(url);
 	if (!res.ok) {
@@ -101,20 +116,20 @@ export async function postJSON<T>(url: string, body: unknown): Promise<T> {
 }
 
 export async function del(url: string, body: unknown): Promise<void> {
-	const res = await fetch(url, {
-		method: 'DELETE',
-		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify(body)
-	});
-	if (!res.ok) {
-		const { error } = await res.json().catch(() => ({ error: res.statusText }));
-		throw new Error(error);
-	}
+	await send('DELETE', url, body);
 }
 
 export async function putJSON(url: string, body: unknown): Promise<void> {
+	await send('PUT', url, body);
+}
+
+export async function patchJSON(url: string, body: unknown): Promise<void> {
+	await send('PATCH', url, body);
+}
+
+async function send(method: string, url: string, body: unknown): Promise<void> {
 	const res = await fetch(url, {
-		method: 'PUT',
+		method,
 		headers: { 'Content-Type': 'application/json' },
 		body: JSON.stringify(body)
 	});

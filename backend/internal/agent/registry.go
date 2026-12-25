@@ -56,6 +56,22 @@ func (r *Registry) Resolve(ch Choice) (Choice, error) {
 	return resolved, err
 }
 
+// FromSettings is the choice a chat's pickers are set to, as a message sent
+// now would carry. Settings that are no longer available fall back to the
+// defaults.
+func (r *Registry) FromSettings(settings map[string]string) Choice {
+	kind, model, _ := ParseSelectedModel(settings[ModelSetting])
+	effort := ""
+	if a, ok := r.Get(kind); ok {
+		effort = settings[a.Catalog().EffortSetting()]
+	}
+	if ch, err := r.Resolve(Choice{Kind: kind, Model: model, Effort: effort}); err == nil {
+		return ch
+	}
+	ch, _ := r.Resolve(Choice{})
+	return ch
+}
+
 // ParseSelectedModel splits a ModelSetting value into kind and model ID.
 func ParseSelectedModel(value string) (kind, id string, ok bool) {
 	return strings.Cut(value, "/")

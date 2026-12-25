@@ -336,7 +336,7 @@ func Transcript(msgs []store.Message, turnMsgs map[string]string) []*schema.Agen
 	}
 	for _, m := range claimed {
 		if m.User != nil {
-			pending = append(pending, strings.TrimSpace(m.Text))
+			pending = append(pending, userText(m))
 			continue
 		}
 		flush()
@@ -349,6 +349,16 @@ func Transcript(msgs []store.Message, turnMsgs map[string]string) []*schema.Agen
 	}
 	flush()
 	return out
+}
+
+// userText is a user message as the model sees it. A wakeup's message says
+// so, since the user didn't just write it.
+func userText(m store.Message) string {
+	text := strings.TrimSpace(m.Text)
+	if m.WakeupID == "" {
+		return text
+	}
+	return fmt.Sprintf("[Scheduled wakeup %s fired at %s] %s", m.WakeupID, m.Timestamp.UTC().Format("2006-01-02 15:04 UTC"), text)
 }
 
 func toOutput(res agent.Result) (store.TurnOutput, error) {

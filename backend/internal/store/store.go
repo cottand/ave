@@ -65,6 +65,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		&domain.ToolApproval{},
 		&domain.ToolRule{},
 		&domain.TurnCheckpoint{},
+		&domain.ChatWakeup{},
 	)
 }
 
@@ -122,6 +123,9 @@ type Message struct {
 	// TurnID is the turn that answered (user) or produced (bot) the message;
 	// empty for user messages no turn has claimed yet.
 	TurnID string
+	// WakeupID is the wakeup that posted a user message, empty when the user
+	// wrote it.
+	WakeupID string
 }
 
 // ChatMessages returns every message in a chat, oldest first.
@@ -139,7 +143,7 @@ func (s *Store) ChatMessages(ctx context.Context, chatID string) ([]Message, err
 
 	msgs := make([]Message, 0, len(userMsgs)+len(botMsgs))
 	for _, m := range userMsgs {
-		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &m.User, TurnID: deref(m.TurnID), Choice: Choice{Kind: m.Kind, Model: m.Model, Effort: m.Effort}})
+		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &m.User, TurnID: deref(m.TurnID), WakeupID: deref(m.WakeupID), Choice: Choice{Kind: m.Kind, Model: m.Model, Effort: m.Effort}})
 	}
 	for _, m := range botMsgs {
 		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, Bot: &m.Bot, Citations: m.Citations, Steps: m.Steps, TurnID: m.TurnID})

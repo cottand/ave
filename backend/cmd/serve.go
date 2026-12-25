@@ -29,6 +29,7 @@ import (
 	"github.com/cottand/ave/internal/server"
 	"github.com/cottand/ave/internal/store"
 	"github.com/cottand/ave/internal/turns"
+	"github.com/cottand/ave/internal/wakeups"
 	"github.com/spf13/cobra"
 )
 
@@ -97,6 +98,9 @@ var serveCmd = &cobra.Command{
 		}
 		defer runner.Wait()
 
+		scheduler := &wakeups.Scheduler{Store: st, Agents: agents, Kick: runner.Kick, Publish: hub.Publish}
+		go scheduler.Run(ctx)
+
 		srv := &http.Server{
 			Addr: cfg.Listen.Addr(),
 			Handler: server.New(server.Options{
@@ -129,7 +133,7 @@ var serveCmd = &cobra.Command{
 
 // newAgents builds an agent for every kind whose credentials are available.
 func newAgents(ctx context.Context, cfg config.Config, st *store.Store, provider sandbox.Provider, lease *browser.Lease) (*agent.Registry, error) {
-	agentTools, prompt, err := newTools(ctx, cfg, provider, lease)
+	agentTools, prompt, err := newTools(ctx, cfg, st, provider, lease)
 	if err != nil {
 		return nil, err
 	}
@@ -230,8 +234,6 @@ func newAgents(ctx context.Context, cfg config.Config, st *store.Store, provider
 	return agent.NewRegistry(agents...)
 }
 
-// newTools builds the tools every agent shares, and the system prompt that
-// describes them.
 // newSandbox is the configured sandbox provider, or nil when there is none.
 func newSandbox(cfg config.Config) (sandbox.Provider, error) {
 	switch cfg.Sandbox.Kind {
@@ -249,13 +251,19 @@ func newSandbox(cfg config.Config) (sandbox.Provider, error) {
 	}
 }
 
-func newTools(ctx context.Context, cfg config.Config, provider sandbox.Provider, lease *browser.Lease) ([]tool.BaseTool, string, error) {
+// newTools builds the tools every agent shares, and the system prompt that
+// describes them.
+func newTools(ctx context.Context, cfg config.Config, st *store.Store, provider sandbox.Provider, lease *browser.Lease) ([]tool.BaseTool, string, error) {
 	webSearch, err := tools.NewWebSearch(ctx, cfg.Tools.WebSearch.MaxResults)
 	if err != nil {
 		return nil, "", fmt.Errorf("creating web search tool: %w", err)
 	}
-	agentTools := []tool.BaseTool{webSearch}
-	prompt := cfg.Agent.SystemPrompt
+	wakeupTools, err := tools.NewWakeupTools(st)
+	if err != nil {
+		return nil, "", fmt.Errorf("creating wakeup tools: %w", err)
+	}
+	agentTools := append([]tool.BaseTool{webSearch}, wakeupTools...)
+	prompt := cfg.Agent.SystemPrompt + "\n\n" + tools.WakeupPrompt
 	if provider == nil {
 		return agentTools, prompt, nil
 	}

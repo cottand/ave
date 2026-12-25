@@ -41,7 +41,7 @@ func ParseMode(s string) (Mode, bool) {
 }
 
 // readOnly tools only look at things, so no mode asks about them.
-var readOnly = map[string]bool{"web_search": true, "read_file": true}
+var readOnly = map[string]bool{"web_search": true, "read_file": true, "list_wakeups": true}
 
 // browserReadOnly are the browser actions that only look at the page.
 var browserReadOnly = map[string]bool{"snapshot": true, "get_text": true, "get_url": true, "screenshot": true}

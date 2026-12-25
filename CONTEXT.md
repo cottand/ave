@@ -86,6 +86,20 @@
   the model sees its earlier tool calls and results. Failed turns
   can be retried, and a new user message supersedes them. On startup, `running` turns are marked failed and pending work
   resumes. The transcript groups messages by turn, so a reply follows the messages it answered.
+- **Wakeups** (`internal/wakeups`, tools in `internal/agent/tools/wakeups.go`): the agent can wake itself up in a chat.
+  - `chat_wakeups` rows hold a cron (`internal/schedule`: 5 fields or `@daily`/`@every`), its IANA time zone (default
+    UTC), a prompt and a mode. Crons and zones are checked against strict patterns before parsing, so malformed input
+    gets a clear error. The modes are `periodic`, `periodic_disabled`, `one_off_pending`, `one_off_completed` and
+    `one_off_cancelled`. Rows are never deleted.
+  - Tools: `schedule_wakeup` (one-offs also take `delay` or `at`, stored as a one-shot cron), `list_wakeups`
+    (read-only) and `update_wakeup` (change, stop, restart). Limits: periodic at most every 5 minutes, 10 active per
+    chat.
+  - The scheduler checks `next_run_at` every 15s. Firing posts the prompt as a user message with `wakeup_id` set, using
+    the chat's current model settings, and kicks the turn runner. A periodic wakeup then schedules its next match after
+    now, so downtime fires it once, and it skips a run while its last message is unanswered. It doesn't deny pending
+    approvals.
+  - The model sees `[Scheduled wakeup <id> fired at <time>] <prompt>`. The UI shows wakeup messages distinctly and the
+    active wakeups as header chips, which the user can stop (`PATCH /api/chats/:id/wakeups/:wakeupId`).
 - **Model and effort**: each agent kind has a catalog (`GET /api/agent`) of versioned models (`opus-5-6` → called as
   `claude-opus-5-6`) and effort levels. A user message stores the model and effort it was sent with; a turn uses the
   newest message's choice. The pickers' current selection is saved per chat in `chat_settings`, keyed on
@@ -94,7 +108,7 @@
 - **Guardrails** (`internal/guard`): every tool is wrapped by a gate. The chat setting `tools.approval.mode` is `ask`
   (the default), `auto` or `yolo`. Decision order:
   1. YOLO allows everything.
-  2. Read-only calls (`web_search`, `read_file`, and the browser's `snapshot`, `get_text`, `get_url` and `screenshot`)
+  2. Read-only calls (`web_search`, `read_file`, `list_wakeups`, and the browser's `snapshot`, `get_text`, `get_url` and `screenshot`)
      and the chat's "always allow" rules (`tool_rules`: a whole tool, or an
      exact call) pass.
   3. Ask mode asks.
