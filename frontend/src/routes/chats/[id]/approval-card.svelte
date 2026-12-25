@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MessageCircleQuestionIcon from '@lucide/svelte/icons/message-circle-question-mark';
 	import ShieldIcon from '@lucide/svelte/icons/shield';
 	import { invalidate } from '$app/navigation';
 	import { post, type Approval } from '#lib/api.ts';
@@ -24,6 +25,41 @@
 	);
 
 	let message = $state('');
+	// picked are the choices selected for a multi-select question.
+	let picked = $state<string[]>([]);
+
+	const question = $derived.by(() => {
+		if (approval.tool !== 'ask_user') return null;
+		try {
+			const q = JSON.parse(approval.arguments);
+			return { text: String(q.question ?? ''), choices: (q.choices ?? []) as string[], multi: Boolean(q.multi_select) };
+		} catch {
+			return { text: approval.arguments, choices: [], multi: false };
+		}
+	});
+
+	function toggle(choice: string) {
+		picked = picked.includes(choice) ? picked.filter((c) => c !== choice) : [...picked, choice];
+	}
+
+	async function reply(answer: string) {
+		message = answer;
+		await respond('allow', answer);
+	}
+
+	// respond answers a question: allow carries the answer, deny skips it.
+	async function respond(decision: 'allow' | 'deny', text: string) {
+		busy = true;
+		error = '';
+		try {
+			await post(`/api/chats/${chatId}/approvals/${approval.id}`, { decision, message: text });
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			busy = false;
+			await invalidate('app:chat');
+		}
+	}
 	let busy = $state(false);
 	let error = $state('');
 
@@ -94,6 +130,53 @@
 	}
 </script>
 
+{#if question}
+	<div class="border-border bg-card flex flex-col gap-3 rounded-xl border p-4 text-sm">
+		<div class="flex items-start gap-2 font-medium">
+			<MessageCircleQuestionIcon class="text-muted-foreground mt-0.5 size-4 shrink-0" />
+			<span class="whitespace-pre-wrap">{question.text}</span>
+		</div>
+		{#if question.choices.length > 0}
+			<div class="flex flex-wrap gap-2">
+				{#each question.choices as choice (choice)}
+					{#if question.multi}
+						<Button
+							size="sm"
+							variant={picked.includes(choice) ? 'default' : 'outline'}
+							aria-pressed={picked.includes(choice)}
+							disabled={busy}
+							onclick={() => toggle(choice)}
+						>
+							{choice}
+						</Button>
+					{:else}
+						<Button size="sm" variant="outline" disabled={busy} onclick={() => reply(choice)}>{choice}</Button>
+					{/if}
+				{/each}
+				{#if question.multi}
+					<Button size="sm" disabled={busy || picked.length === 0} onclick={() => reply(picked.join(', '))}>Send</Button>
+				{/if}
+			</div>
+		{/if}
+		<div class="flex items-center gap-2">
+			<Input
+				bind:value={message}
+				placeholder={question.choices.length > 0 ? 'Or write your own answer' : 'Your answer'}
+				aria-label="Your answer"
+				class="h-8 text-sm"
+				disabled={busy}
+				onkeydown={(e) => {
+					if (e.key === 'Enter' && message.trim()) reply(message.trim());
+				}}
+			/>
+			<Button size="sm" disabled={busy || !message.trim()} onclick={() => reply(message.trim())}>Answer</Button>
+			<Button size="sm" variant="ghost" disabled={busy} onclick={() => respond('deny', '')}>Skip</Button>
+		</div>
+		{#if error}
+			<p class="text-destructive text-xs">{error}</p>
+		{/if}
+	</div>
+{:else}
 <div class="border-border bg-card flex flex-col gap-3 rounded-xl border p-4 text-sm">
 	<div class="flex items-center gap-2 font-medium">
 		<ShieldIcon class="text-muted-foreground size-4" />
@@ -109,6 +192,16 @@
 			{wakeupQuestion(args)}
 		{:else if approval.tool === 'update_wakeup'}
 			{wakeupChange(args)}
+		{:else if approval.tool === 'memory'}
+			{args.action === 'add'
+				? args.kind === 'skill'
+					? `Save the skill “${args.title}”?`
+					: 'Remember this?'
+				: args.action === 'remove'
+					? 'Forget a memory?'
+					: 'Update a memory?'}
+		{:else if approval.tool === 'process' && args.action === 'kill'}
+			Stop background process <code class="font-mono text-xs">{args.id}</code>?
 		{:else}
 			Use <code class="font-mono text-xs">{approval.tool}</code>?
 		{/if}
@@ -129,6 +222,10 @@
 				{/each}
 			</CodeBlock.Content>
 		</CodeBlock.Root>
+	{:else if approval.tool === 'memory'}
+		{#if args.content}
+			<p class="bg-muted rounded-md px-3 py-2 whitespace-pre-wrap">{args.content}</p>
+		{/if}
 	{:else if approval.tool === 'schedule_wakeup' || approval.tool === 'update_wakeup'}
 		{#if args.prompt}
 			<p class="bg-muted rounded-md px-3 py-2 whitespace-pre-wrap">{args.prompt}</p>
@@ -146,7 +243,7 @@
 		{:else if args.action === 'fill' || args.action === 'type'}
 			<MarkdownCode code={args.text ?? ''} language="text" />
 		{/if}
-	{:else}
+	{:else if approval.tool !== 'process'}
 		<MarkdownCode code={approval.arguments} language="json" />
 	{/if}
 
@@ -178,3 +275,4 @@
 		<p class="text-destructive text-xs">{error}</p>
 	{/if}
 </div>
+{/if}

@@ -5,6 +5,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -86,6 +87,9 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 // approver. The gate goes outside the error handling, which would otherwise
 // turn its interrupt into a tool result.
 func wrapTool(t tool.BaseTool, approver guard.Approver) (tool.BaseTool, error) {
+	if _, ok := t.(Ungated); ok {
+		approver = nil
+	}
 	if enhanced, ok := t.(tool.EnhancedInvokableTool); ok {
 		var w tool.EnhancedInvokableTool = &enhancedErrors{enhanced}
 		if approver != nil {
@@ -104,6 +108,12 @@ func wrapTool(t tool.BaseTool, approver guard.Approver) (tool.BaseTool, error) {
 		return nil, fmt.Errorf("tool %T is not invokable and can't be gated", t)
 	}
 	return guard.Gate(invokable, approver), nil
+}
+
+// Ungated is a tool whose calls skip the approver, because the tool asks the
+// user itself (ask_user).
+type Ungated interface {
+	Ungated()
 }
 
 // enhancedErrors is WrapToolWithErrorHandler for tools with rich results.
@@ -136,9 +146,37 @@ func withSystemPrompt(prompt string) adk.TypedGenModelInput[*schema.AgenticMessa
 	if prompt != "" {
 		system = prompt + "\n\n" + system
 	}
-	return func(_ context.Context, _ string, input *adk.TypedAgentInput[*schema.AgenticMessage]) ([]*schema.AgenticMessage, error) {
-		return append([]*schema.AgenticMessage{schema.SystemAgenticMessage(system)}, input.Messages...), nil
+	return func(ctx context.Context, _ string, input *adk.TypedAgentInput[*schema.AgenticMessage]) ([]*schema.AgenticMessage, error) {
+		withMemory := system
+		if memory, _ := ctx.Value(memoryKey{}).(string); memory != "" {
+			withMemory += "\n\n" + memory
+		}
+		return append([]*schema.AgenticMessage{schema.SystemAgenticMessage(withMemory)}, input.Messages...), nil
 	}
+}
+
+type memoryKey struct{}
+
+// WithMemory adds what the agent remembers about the user to the system
+// prompt. It changes only when the memory does, so the prompt stays cacheable.
+func WithMemory(ctx context.Context, memory string) context.Context {
+	return context.WithValue(ctx, memoryKey{}, memory)
+}
+
+type progressKey struct{}
+
+// WithProgress has a run report its tool calls so far each time it makes one,
+// so they can be shown while it runs. A nil fn reports nothing.
+func WithProgress(ctx context.Context, fn func([]Step)) context.Context {
+	return context.WithValue(ctx, progressKey{}, fn)
+}
+
+type choiceKey struct{}
+
+// ChoiceFrom is the model choice of the run ctx belongs to.
+func ChoiceFrom(ctx context.Context) Choice {
+	ch, _ := ctx.Value(choiceKey{}).(Choice)
+	return ch
 }
 
 type Citation = sources.Citation
@@ -176,14 +214,16 @@ type Result struct {
 // the default. If a tool call needs approval the run pauses: the Result's
 // Interrupted lists what it waits on, and Resume continues it from checkpoint.
 func (a *Agent) Reply(ctx context.Context, history []*schema.AgenticMessage, choice Choice, checkpoint string) (Result, error) {
+	ctx = context.WithValue(ctx, choiceKey{}, choice)
 	runner := adk.NewTypedRunner(adk.TypedRunnerConfig[*schema.AgenticMessage]{Agent: a.agent, CheckPointStore: a.checkpoints})
 	events := runner.Run(ctx, history, a.runOptions(choice, checkpoint)...)
-	return collect(events, nil)
+	return collect(ctx, events, nil)
 }
 
 // Resume continues a run paused by Reply, giving each pending call's decision
 // by interrupt ID. prior are the messages the run produced before pausing.
 func (a *Agent) Resume(ctx context.Context, checkpoint string, choice Choice, decisions map[string]guard.Decision, prior []*schema.AgenticMessage) (Result, error) {
+	ctx = context.WithValue(ctx, choiceKey{}, choice)
 	runner := adk.NewTypedRunner(adk.TypedRunnerConfig[*schema.AgenticMessage]{Agent: a.agent, CheckPointStore: a.checkpoints})
 	targets := make(map[string]any, len(decisions))
 	for id, d := range decisions {
@@ -193,7 +233,7 @@ func (a *Agent) Resume(ctx context.Context, checkpoint string, choice Choice, de
 	if err != nil {
 		return Result{}, cleanError(err)
 	}
-	return collect(events, prior)
+	return collect(ctx, events, prior)
 }
 
 func (a *Agent) runOptions(choice Choice, checkpoint string) []adk.AgentRunOption {
@@ -217,7 +257,8 @@ type Interruption struct {
 	Approvals map[string]string
 }
 
-func collect(events *adk.AsyncIterator[*adk.TypedAgentEvent[*schema.AgenticMessage]], prior []*schema.AgenticMessage) (Result, error) {
+func collect(ctx context.Context, events *adk.AsyncIterator[*adk.TypedAgentEvent[*schema.AgenticMessage]], prior []*schema.AgenticMessage) (Result, error) {
+	progress, _ := ctx.Value(progressKey{}).(func([]Step))
 	msgs := slices.Clone(prior)
 	var paused *Interruption
 	for {
@@ -244,6 +285,9 @@ func collect(events *adk.AsyncIterator[*adk.TypedAgentEvent[*schema.AgenticMessa
 			return Result{}, err
 		}
 		msgs = append(msgs, m)
+		if progress != nil && slices.ContainsFunc(m.ContentBlocks, func(b *schema.ContentBlock) bool { return b.FunctionToolCall != nil }) {
+			progress(stepsOf(msgs))
+		}
 	}
 	if paused != nil {
 		return Result{Messages: msgs, Interrupted: paused}, nil
@@ -273,6 +317,19 @@ type cleanedError struct {
 
 func (e *cleanedError) Error() string { return e.msg }
 func (e *cleanedError) Unwrap() error { return e.err }
+
+// stepsOf lists the tool calls in msgs.
+func stepsOf(msgs []*schema.AgenticMessage) []Step {
+	var steps []Step
+	for _, m := range msgs {
+		for _, b := range m.ContentBlocks {
+			if b.FunctionToolCall != nil {
+				steps = append(steps, step(b.FunctionToolCall))
+			}
+		}
+	}
+	return steps
+}
 
 func summarize(msgs []*schema.AgenticMessage) (Result, error) {
 	res := Result{Messages: msgs}
@@ -313,8 +370,22 @@ func step(call *schema.FunctionToolCall) Step {
 	if call.Name == "schedule_wakeup" {
 		return Step{CallID: call.CallID, Tool: call.Name, Label: wakeupLabel(args)}
 	}
+	str := func(k string) string { s, _ := args[k].(string); return strings.TrimSpace(s) }
+	switch call.Name {
+	case "memory", "process":
+		return Step{CallID: call.CallID, Tool: call.Name, Label: strings.TrimSpace(str("action") + " " + cmp.Or(str("title"), str("id"), str("kind")))}
+	case "todo":
+		items, _ := args["items"].([]any)
+		done := 0
+		for _, it := range items {
+			if m, ok := it.(map[string]any); ok && m["status"] == "done" {
+				done++
+			}
+		}
+		return Step{CallID: call.CallID, Tool: call.Name, Label: fmt.Sprintf("%d/%d", done, len(items))}
+	}
 	label := call.Name
-	for _, key := range []string{"query", "command", "url", "path", "id"} {
+	for _, key := range []string{"query", "command", "url", "path", "question", "task", "id"} {
 		if s, ok := args[key].(string); ok && strings.TrimSpace(s) != "" {
 			label = s
 			break

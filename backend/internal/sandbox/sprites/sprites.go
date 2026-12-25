@@ -24,8 +24,9 @@ import (
 	"github.com/cottand/ave/internal/sandbox"
 )
 
-// maxReadBytes caps ReadFile, which goes through exec as base64.
-const maxReadBytes = 1 << 20
+// maxReadBytes caps ReadFile, which goes through exec as base64; it allows
+// files shared with the user.
+const maxReadBytes = 10 << 20
 
 // setupTimeout bounds creating or waking a Sprite.
 const setupTimeout = 4 * time.Minute
@@ -186,7 +187,7 @@ func (e *Environment) WriteFile(ctx context.Context, path string, data []byte) e
 func (e *Environment) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	script := fmt.Sprintf(`f=%s
 if [ ! -f "$f" ]; then echo "no such file: $f" >&2; exit 2; fi
-if [ "$(wc -c < "$f")" -gt %d ]; then echo "file is larger than 1 MB" >&2; exit 3; fi
+if [ "$(wc -c < "$f")" -gt %d ]; then echo "file is larger than 10 MB" >&2; exit 3; fi
 base64 < "$f" | tr -d '\n'`, sandbox.Quote(path), maxReadBytes)
 
 	var stdout, stderr bytes.Buffer

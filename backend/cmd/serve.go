@@ -71,7 +71,7 @@ var serveCmd = &cobra.Command{
 			lease = browser.NewLease()
 			lease.OnChange = hub.Publish
 		}
-		agents, err := newAgents(ctx, cfg, st, provider, lease)
+		agents, err := newAgents(ctx, cfg, st, provider, lease, hub.Publish)
 		if err != nil {
 			return err
 		}
@@ -132,8 +132,8 @@ var serveCmd = &cobra.Command{
 }
 
 // newAgents builds an agent for every kind whose credentials are available.
-func newAgents(ctx context.Context, cfg config.Config, st *store.Store, provider sandbox.Provider, lease *browser.Lease) (*agent.Registry, error) {
-	agentTools, prompt, err := newTools(ctx, cfg, st, provider, lease)
+func newAgents(ctx context.Context, cfg config.Config, st *store.Store, provider sandbox.Provider, lease *browser.Lease, publish func(chatID string)) (*agent.Registry, error) {
+	ts, err := newTools(ctx, cfg, st, provider, lease, publish)
 	if err != nil {
 		return nil, err
 	}
@@ -204,14 +204,31 @@ func newAgents(ctx context.Context, cfg config.Config, st *store.Store, provider
 		if k.info.Kind != "fake" {
 			classifier = &guard.Classifier{Model: m, ModelName: k.catalog.ModelName(cfg.Tools.Approval.ClassifierModel)}
 		}
+		// Delegated research runs on the same model, with read-only tools and
+		// no approver, so it never pauses.
+		helper, err := agent.New(ctx, agent.Options{
+			Info:          k.info,
+			Catalog:       k.catalog,
+			Model:         m,
+			Tools:         ts.research,
+			SystemPrompt:  agent.ResearchPrompt,
+			MaxIterations: cfg.Agent.MaxIterations,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("creating %s research agent: %w", k.info.Kind, err)
+		}
+		delegate, err := agent.NewDelegate(helper)
+		if err != nil {
+			return nil, err
+		}
 		a, err := agent.New(ctx, agent.Options{
 			Info:          k.info,
 			Catalog:       k.catalog,
 			Approver:      &guard.Service{Store: st, Classifier: classifier},
 			Checkpoints:   st.Checkpoints(),
 			Model:         m,
-			Tools:         agentTools,
-			SystemPrompt:  prompt,
+			Tools:         append(slices.Clone(ts.all), delegate),
+			SystemPrompt:  ts.prompt,
 			MaxIterations: cfg.Agent.MaxIterations,
 		})
 		if err != nil {
@@ -253,32 +270,64 @@ func newSandbox(cfg config.Config) (sandbox.Provider, error) {
 
 // newTools builds the tools every agent shares, and the system prompt that
 // describes them.
-func newTools(ctx context.Context, cfg config.Config, st *store.Store, provider sandbox.Provider, lease *browser.Lease) ([]tool.BaseTool, string, error) {
+// toolset is what agents share: their tools, the read-only subset that
+// delegated research may use, and the system prompt describing them.
+type toolset struct {
+	all      []tool.BaseTool
+	research []tool.BaseTool
+	prompt   string
+}
+
+func newTools(ctx context.Context, cfg config.Config, st *store.Store, provider sandbox.Provider, lease *browser.Lease, publish func(chatID string)) (toolset, error) {
 	webSearch, err := tools.NewWebSearch(ctx, cfg.Tools.WebSearch.MaxResults)
 	if err != nil {
-		return nil, "", fmt.Errorf("creating web search tool: %w", err)
+		return toolset{}, fmt.Errorf("creating web search tool: %w", err)
+	}
+	webFetch, err := tools.NewWebFetch()
+	if err != nil {
+		return toolset{}, fmt.Errorf("creating web fetch tool: %w", err)
 	}
 	wakeupTools, err := tools.NewWakeupTools(st)
 	if err != nil {
-		return nil, "", fmt.Errorf("creating wakeup tools: %w", err)
+		return toolset{}, fmt.Errorf("creating wakeup tools: %w", err)
 	}
-	agentTools := append([]tool.BaseTool{webSearch}, wakeupTools...)
-	prompt := cfg.Agent.SystemPrompt + "\n\n" + tools.WakeupPrompt
+	memory, err := tools.NewMemory(st)
+	if err != nil {
+		return toolset{}, fmt.Errorf("creating memory tool: %w", err)
+	}
+	todo, err := tools.NewTodo(st, publish)
+	if err != nil {
+		return toolset{}, fmt.Errorf("creating todo tool: %w", err)
+	}
+	ts := toolset{
+		all:      append([]tool.BaseTool{webSearch, webFetch, memory, todo, tools.NewAskUser(st)}, wakeupTools...),
+		research: []tool.BaseTool{webSearch, webFetch},
+		prompt:   cfg.Agent.SystemPrompt + "\n\n" + tools.WakeupPrompt,
+	}
 	if provider == nil {
-		return agentTools, prompt, nil
+		return ts, nil
 	}
 
 	sandboxTools, err := tools.NewSandboxTools(provider)
 	if err != nil {
-		return nil, "", fmt.Errorf("creating sandbox tools: %w", err)
+		return toolset{}, fmt.Errorf("creating sandbox tools: %w", err)
 	}
-	agentTools = append(agentTools, sandboxTools...)
-	agentTools = append(agentTools, tools.NewBrowser(provider, lease, browser.Options{
+	shareFile, err := tools.NewShareFile(provider, st)
+	if err != nil {
+		return toolset{}, fmt.Errorf("creating share file tool: %w", err)
+	}
+	ts.all = append(ts.all, sandboxTools...)
+	ts.all = append(ts.all, shareFile, tools.NewBrowser(provider, lease, browser.Options{
 		Locale:   cfg.Sandbox.Browser.Locale,
 		Timezone: cfg.Sandbox.Browser.Timezone,
 	}))
-	prompt += "\n\n" + tools.SandboxPrompt + "\n\n" + tools.BrowserPrompt
-	return agentTools, prompt, nil
+	for _, t := range sandboxTools {
+		if info, err := t.Info(ctx); err == nil && info.Name == tools.ReadFileName {
+			ts.research = append(ts.research, t)
+		}
+	}
+	ts.prompt += "\n\n" + tools.SandboxPrompt + "\n\n" + tools.BrowserPrompt
+	return ts, nil
 }
 
 // claudeModels are the Claude models users can pick, newest first. Both the

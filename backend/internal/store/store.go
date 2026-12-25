@@ -66,6 +66,8 @@ func (s *Store) Migrate(ctx context.Context) error {
 		&domain.ToolRule{},
 		&domain.TurnCheckpoint{},
 		&domain.ChatWakeup{},
+		&domain.UserMemory{},
+		&domain.ChatFile{},
 	)
 }
 
@@ -126,6 +128,8 @@ type Message struct {
 	// WakeupID is the wakeup that posted a user message, empty when the user
 	// wrote it.
 	WakeupID string
+	// Todo is the plan a bot message's turn kept.
+	Todo []domain.TodoItem
 }
 
 // ChatMessages returns every message in a chat, oldest first.
@@ -146,7 +150,7 @@ func (s *Store) ChatMessages(ctx context.Context, chatID string) ([]Message, err
 		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &m.User, TurnID: deref(m.TurnID), WakeupID: deref(m.WakeupID), Choice: Choice{Kind: m.Kind, Model: m.Model, Effort: m.Effort}})
 	}
 	for _, m := range botMsgs {
-		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, Bot: &m.Bot, Citations: m.Citations, Steps: m.Steps, TurnID: m.TurnID})
+		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, Bot: &m.Bot, Citations: m.Citations, Steps: m.Steps, TurnID: m.TurnID, Todo: m.Todo})
 	}
 	slices.SortFunc(msgs, func(a, b Message) int {
 		return cmp.Or(a.Timestamp.Compare(b.Timestamp), cmp.Compare(a.ID, b.ID))
@@ -276,6 +280,11 @@ type TurnOutput struct {
 func (s *Store) CompleteTurn(ctx context.Context, turn *domain.Turn, bot domain.Bot, out TurnOutput) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		now := time.Now().UTC()
+		// The todo tool updates the plan on the row as the turn runs.
+		var current domain.Turn
+		if err := tx.Select("todo").First(&current, "id = ?", turn.ID).Error; err != nil {
+			return err
+		}
 		msg := domain.BotMessage{
 			Timestamp: now,
 			Text:      out.Text,
@@ -284,6 +293,7 @@ func (s *Store) CompleteTurn(ctx context.Context, turn *domain.Turn, bot domain.
 			TurnID:    turn.ID,
 			Citations: out.Citations,
 			Steps:     out.Steps,
+			Todo:      current.Todo,
 		}
 		if err := tx.Create(&msg).Error; err != nil {
 			return err

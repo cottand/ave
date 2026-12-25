@@ -23,15 +23,18 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
 
 ## Tools and progress
 
-- **More tools**: `web_extract` (fetch a page), plus pluggable search backends (SearXNG, Google, Bing via eino-ext).
-- **Live tool events**: publish tool calls over SSE while the turn runs (Eino agent events or callbacks), not only
-  after it ends.
+- **More search backends**: SearXNG, Google, Bing via eino-ext.
+- **Live events without refetching**: running turns' steps are saved on the turn, and a "changed" event makes the page
+  reload everything. Sending the steps themselves over SSE would be lighter.
+- **MCP connectors**: per-chat remote MCP servers (eino-ext `components/tool/mcp`), with `chat_secrets` (encrypted at
+  rest, entered in the UI only) and `chat_mcp_servers` holding everything needed to connect, including a `secret_id`.
+- **Delegate usage**: the helper agent's tokens aren't counted in the turn's usage.
 - **Streaming**: text deltas over SSE so replies render as they are written.
 
 ## Sandbox
 
-- **Checkpoints**: `checkpoint` / `restore` tools (Sprites checkpoints capture the filesystem in about a second).
-- **Background processes**: a tool to start long-running jobs or services and check on them.
+- **Checkpoints**: one `checkpoint` tool (create, list, restore) over Sprites checkpoints, which capture the filesystem
+  in about a second. A safety net before risky changes.
 - **Lifecycle**: delete a chat's Sprite with the chat; clean up Sprites idle for a long time.
 - **Approval follow-ups**:
   - command-prefix rules (e.g. always allow `npm test`);
@@ -60,8 +63,10 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
 
 ## UI
 
-- **Wakeup follow-ups**: notify the user (push or email) when a wakeup's turn needs approval or finishes while they're
-  away; describe crons in words in the UI ("every weekday at 9:00").
+- **Notifications**: web push for the PWA (subscriptions, VAPID keys), sent automatically when a turn needs approval or
+  finishes while the user is away (e.g. a wakeup's turn), plus a small `notify` tool for reminders the agent decides
+  are worth a ping.
+- **Wakeup follow-ups**: describe crons in words in the UI ("every weekday at 9:00").
 - **Trace for agent activity** (https://shadcn-svelte.com/docs/components/trace): render each turn's work as a full Trace,
   not just the current one-line steps:
   - a line per tool call with its status (running, error);

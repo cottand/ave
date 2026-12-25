@@ -1,14 +1,10 @@
 <script lang="ts">
 	import AlarmClockIcon from '@lucide/svelte/icons/alarm-clock';
 	import AppWindowIcon from '@lucide/svelte/icons/app-window';
+	import BrainIcon from '@lucide/svelte/icons/brain';
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
-	import FilePenIcon from '@lucide/svelte/icons/file-pen';
-	import FileTextIcon from '@lucide/svelte/icons/file-text';
-	import SearchIcon from '@lucide/svelte/icons/search';
-	import TerminalIcon from '@lucide/svelte/icons/terminal';
-	import WrenchIcon from '@lucide/svelte/icons/wrench';
 	import MessageCircleDashedIcon from '@lucide/svelte/icons/message-circle-dashed';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { goto, invalidate } from '$app/navigation';
@@ -37,6 +33,9 @@
 	import Markdown from '#lib/components/markdown/markdown.svelte';
 	import Timestamp from '#lib/components/timestamp.svelte';
 	import ApprovalCard from './approval-card.svelte';
+	import MemoryPanel from './memory-panel.svelte';
+	import Steps from './steps.svelte';
+	import TodoList from './todo-list.svelte';
 	import BrowserView from './browser-view.svelte';
 	import Composer from './composer.svelte';
 	import type { PageProps } from './$types';
@@ -113,6 +112,7 @@
 
 	const wide = new MediaQuery('min-width: 1024px');
 	let browserOpen = $state(false);
+	let memoryOpen = $state(false);
 
 	// The live view opens when the agent starts using the browser.
 	const browserSteps = $derived(
@@ -125,62 +125,7 @@
 		seenBrowserSteps = n;
 	});
 
-	function shortUrl(raw: string) {
-		try {
-			const u = new URL(raw);
-			return u.host + u.pathname.replace(/\/$/, '');
-		} catch {
-			return raw;
-		}
-	}
-
-	// browserStep describes a browser step from its label, e.g. "open <url>"
-	// or "click e3".
-	function browserStep(label: string) {
-		const [action, ...rest] = label.split(' ');
-		const target = rest.join(' ');
-		switch (action) {
-			case 'open':
-				return `Opened ${shortUrl(target)}`;
-			case 'click':
-				return `Clicked ${target}`;
-			case 'fill':
-				return `Filled ${target}`;
-			case 'type':
-				return `Typed into ${target}`;
-			case 'select':
-				return `Picked an option in ${target}`;
-			case 'press':
-				return `Pressed ${target}`;
-			case 'get_text':
-				return target ? `Read the text of ${target}` : 'Read the page text';
-			case 'snapshot':
-				return 'Looked at the page';
-			case 'screenshot':
-				return 'Took a screenshot';
-			case 'get_url':
-				return 'Checked the URL';
-			case 'scroll':
-				return 'Scrolled';
-			case 'back':
-				return 'Went back';
-			case 'reload':
-				return 'Reloaded the page';
-			case 'eval':
-				return 'Ran JavaScript on the page';
-			case 'close':
-				return 'Closed the browser';
-			default:
-				return label;
-		}
-	}
-
-	function screenshotUrl(message: ChatMessage, step: Step) {
-		if (step.tool !== 'browser' || step.label !== 'screenshot' || !message.turnId || !step.callId) return null;
-		return `/api/chats/${chatId}/turns/${message.turnId}/screenshots/${step.callId}`;
-	}
-
-	async function stopWakeup(wakeup: Wakeup) {
+				async function stopWakeup(wakeup: Wakeup) {
 		try {
 			await patchJSON(`/api/chats/${chatId}/wakeups/${wakeup.id}`, { enabled: false });
 		} finally {
@@ -195,85 +140,10 @@
 		return wakeup.mode === 'periodic' ? `${cron}, next ${next}` : next;
 	}
 
-	// periodicStep splits a step label such as "every 0 9 * * * in Europe/Madrid".
-	function periodicStep(label: string) {
-		const [, cron, zone] = label.match(/^every (.+?)(?: in (\S+))?$/) ?? [];
-		return cron ? { cron, zone } : null;
-	}
-
-	function sourceLabel(citation: Citation) {
+		function sourceLabel(citation: Citation) {
 		return citation.title || new URL(citation.url).hostname;
 	}
 </script>
-
-{#snippet steps(message: ChatMessage)}
-	<Trace.Root>
-		{#each message.steps as step, index (index)}
-			<Trace.Line>
-				<Trace.Icon>
-					{#if step.tool === 'web_search'}
-						<SearchIcon />
-					{:else if step.tool === 'shell'}
-						<TerminalIcon />
-					{:else if step.tool === 'read_file'}
-						<FileTextIcon />
-					{:else if step.tool === 'write_file' || step.tool === 'edit_file'}
-						<FilePenIcon />
-					{:else if step.tool === 'browser'}
-						<AppWindowIcon />
-					{:else if step.tool.endsWith('_wakeup') || step.tool === 'list_wakeups'}
-						<AlarmClockIcon />
-					{:else}
-						<WrenchIcon />
-					{/if}
-				</Trace.Icon>
-				<Trace.Title class="min-w-0 truncate" title={step.approvalReason}>
-					{#if step.tool === 'web_search'}
-						Searched “{step.label}”
-					{:else if step.tool === 'shell'}
-						Ran <code class="font-mono text-xs">{step.label}</code>
-					{:else if step.tool === 'read_file'}
-						Read <code class="font-mono text-xs">{step.label}</code>
-					{:else if step.tool === 'write_file'}
-						Wrote <code class="font-mono text-xs">{step.label}</code>
-					{:else if step.tool === 'edit_file'}
-						Edited <code class="font-mono text-xs">{step.label}</code>
-					{:else if step.tool === 'browser'}
-						{browserStep(step.label)}
-					{:else if step.tool === 'schedule_wakeup' && periodicStep(step.label)}
-						Scheduled a wakeup every <code class="font-mono text-xs">{periodicStep(step.label)?.cron}</code>
-						{periodicStep(step.label)?.zone ? `in ${periodicStep(step.label)?.zone}` : ''}
-					{:else if step.tool === 'schedule_wakeup'}
-						Scheduled a wakeup {step.label}
-					{:else if step.tool === 'update_wakeup'}
-						Changed a wakeup
-					{:else if step.tool === 'list_wakeups'}
-						Checked its wakeups
-					{:else}
-						{step.tool}: {step.label}
-					{/if}
-					{#if step.approval === 'denied'}
-						<span class="text-destructive ms-1 text-xs">denied</span>
-					{:else if step.approval === 'classifier' || step.approval === 'rule' || step.approval === 'user'}
-						<span class="text-muted-foreground ms-1 text-xs">
-							{step.approval === 'classifier' ? 'auto-approved' : step.approval === 'rule' ? 'allowed by rule' : 'approved'}
-						</span>
-					{/if}
-				</Trace.Title>
-			</Trace.Line>
-			{#if screenshotUrl(message, step)}
-				<a href={screenshotUrl(message, step)} target="_blank" rel="noreferrer" class="ms-7 block w-fit">
-					<img
-						src={screenshotUrl(message, step)}
-						alt="What the agent saw"
-						loading="lazy"
-						class="border-border max-h-40 rounded-md border object-contain"
-					/>
-				</a>
-			{/if}
-		{/each}
-	</Trace.Root>
-{/snippet}
 
 {#snippet sources(citations: Citation[])}
 	<Trace.Root>
@@ -318,6 +188,10 @@
 				<div class="flex items-baseline justify-between gap-4">
 					<div class="text-xl font-semibold tracking-tight">ave</div>
 					<div class="flex items-center gap-3">
+						<Button size="xs" variant={memoryOpen ? 'secondary' : 'ghost'} onclick={() => (memoryOpen = true)}>
+							<BrainIcon />
+							Memory
+						</Button>
 						{#if data.catalog.browser}
 							<Button
 								size="xs"
@@ -434,9 +308,12 @@
 												<Message.Content class="gap-3">
 													<Message.Header class="px-0">{message.author.name}</Message.Header>
 													{#if message.steps.length > 0}
-														{@render steps(message)}
+														<Steps {chatId} turnId={message.turnId} steps={message.steps} />
 													{/if}
 													<Markdown content={message.text} class="min-w-0" />
+													{#if message.todo?.length}
+														<TodoList items={message.todo} open={false} />
+													{/if}
 													{#if message.citations.length > 0}
 														{@render sources(message.citations)}
 													{/if}
@@ -452,6 +329,12 @@
 									<MessageScroller.Item messageId={turn.id}>
 										<Message.Root>
 											<Message.Content>
+												{#if turn.steps.length > 0 && turn.status !== 'failed'}
+													<Steps {chatId} turnId={turn.id} steps={turn.steps} />
+												{/if}
+												{#if turn.todo.length > 0 && turn.status !== 'failed'}
+													<TodoList items={turn.todo} />
+												{/if}
 												{#if turn.status === 'awaiting'}
 													<div class="flex flex-col gap-3">
 														{#each turn.approvals ?? [] as approval (approval.id)}
@@ -527,3 +410,16 @@
 		</Drawer.Content>
 	</Drawer.Root>
 {/if}
+
+<Drawer.Root bind:open={memoryOpen}>
+	<Drawer.Content class="max-h-[85dvh]">
+		<Drawer.Header>
+			<Drawer.Title>Memory</Drawer.Title>
+		</Drawer.Header>
+		<div class="mx-auto flex min-h-0 w-full max-w-2xl flex-col px-4 pb-6">
+			{#if memoryOpen}
+				<MemoryPanel {chatId} />
+			{/if}
+		</div>
+	</Drawer.Content>
+</Drawer.Root>

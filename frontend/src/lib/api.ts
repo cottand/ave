@@ -25,6 +25,8 @@ export type Message = {
 	// turnId is the turn that produced a bot message.
 	turnId?: string;
 	wakeupId?: string;
+	// todo is the plan a bot message's turn kept.
+	todo?: TodoItem[];
 	model?: string;
 	effort?: string;
 };
@@ -72,6 +74,23 @@ export type Turn = {
 	error?: string;
 	createdAt: string;
 	approvals?: Approval[];
+	// steps and todo show a running turn's progress.
+	steps: Step[];
+	todo: TodoItem[];
+};
+
+export type TodoItem = {
+	text: string;
+	status: 'pending' | 'in_progress' | 'done';
+};
+
+// Memory is something the agent remembers about the user, across chats.
+export type Memory = {
+	id: string;
+	kind: 'fact' | 'skill';
+	title: string;
+	content: string;
+	updatedAt: string;
 };
 
 export type Approval = {

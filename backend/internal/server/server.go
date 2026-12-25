@@ -92,6 +92,11 @@ func New(opts Options) *gin.Engine {
 	api.GET("/chats/:id/events", h.events)
 	api.GET("/chats/:id/browser/stream", h.browserStream)
 	api.GET("/chats/:id/wakeups", h.chatWakeups)
+	api.GET("/chats/:id/turns/:turnId/files/:callId", h.sharedFile)
+	api.GET("/chats/:id/memory", h.chatMemory)
+	api.POST("/chats/:id/memory", h.addMemory)
+	api.PUT("/chats/:id/memory/:memoryId", h.updateMemory)
+	api.DELETE("/chats/:id/memory/:memoryId", h.deleteMemory)
 	api.PATCH("/chats/:id/wakeups/:wakeupId", h.updateWakeup)
 	api.GET("/chats/:id/turns/:turnId/screenshots/:callId", h.screenshot)
 
@@ -155,6 +160,8 @@ type messageJSON struct {
 	TurnID string `json:"turnId,omitempty"`
 	// WakeupID is the wakeup that posted a "wakeup" message.
 	WakeupID string `json:"wakeupId,omitempty"`
+	// Todo is the plan a bot message's turn kept.
+	Todo []domain.TodoItem `json:"todo,omitempty"`
 	// AgentKind, Model and Effort are what a user message asked for.
 	AgentKind string `json:"agentKind,omitempty"`
 	Model     string `json:"model,omitempty"`
@@ -168,6 +175,9 @@ type turnJSON struct {
 	CreatedAt time.Time         `json:"createdAt"`
 	// Approvals are the calls an awaiting turn waits on.
 	Approvals []approvalJSON `json:"approvals,omitempty"`
+	// Steps and Todo show a running turn's progress.
+	Steps []domain.Step     `json:"steps"`
+	Todo  []domain.TodoItem `json:"todo"`
 }
 
 type approvalJSON struct {
@@ -351,7 +361,10 @@ func (h *handlers) activeTurns(c *gin.Context) {
 	}
 	out := make([]turnJSON, len(ts))
 	for i, t := range ts {
-		out[i] = turnJSON{ID: t.ID, Status: t.Status, Error: t.Error, CreatedAt: t.CreatedAt, Approvals: byTurn[t.ID]}
+		out[i] = turnJSON{
+			ID: t.ID, Status: t.Status, Error: t.Error, CreatedAt: t.CreatedAt, Approvals: byTurn[t.ID],
+			Steps: nonNil(t.LiveSteps), Todo: nonNil(t.Todo),
+		}
 	}
 	c.JSON(http.StatusOK, out)
 }
@@ -557,7 +570,7 @@ func toMessageJSON(m store.Message) messageJSON {
 		out.Author = authorJSON{ID: m.User.ID, Name: m.User.Name}
 	} else {
 		out.Kind = "bot"
-		out.TurnID = m.TurnID
+		out.TurnID, out.Todo = m.TurnID, m.Todo
 		out.Author = authorJSON{ID: m.Bot.ID, Name: m.Bot.Name}
 	}
 	return out

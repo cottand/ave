@@ -29,7 +29,9 @@ const (
 const SandboxPrompt = "You have a persistent Linux machine for this chat. Its files and installed packages survive " +
 	"between messages, and your working directory is ~/work. Use the shell tool to run commands (each one runs in a " +
 	"fresh shell, so pass cwd instead of relying on cd), read_file and write_file for files, and edit_file to change " +
-	"part of a file rather than rewriting it or using sed."
+	"part of a file rather than rewriting it or using sed. Run servers and long jobs with shell's background option " +
+	"and check on them with process. Use share_file to give the user a file you made. The machine stops when idle, " +
+	"which also stops background processes."
 
 // NewSandboxTools returns the tools that act on the chat's machine.
 func NewSandboxTools(p sandbox.Provider) ([]tool.BaseTool, error) {
@@ -56,7 +58,14 @@ func NewSandboxTools(p sandbox.Provider) ([]tool.BaseTool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return []tool.BaseTool{shell, read, write, edit}, nil
+	process, err := utils.InferTool(ProcessName,
+		"Check on processes started with shell's background option: list them, read their output (pass offset to "+
+			"continue), wait for one to finish, or kill one. They keep running between messages while the machine "+
+			"is awake.", s.process)
+	if err != nil {
+		return nil, err
+	}
+	return []tool.BaseTool{shell, read, write, edit, process}, nil
 }
 
 type sandboxTools struct {
@@ -75,6 +84,7 @@ type ShellInput struct {
 	Command        string `json:"command" jsonschema:"description=The command to run with sh -lc"`
 	Cwd            string `json:"cwd,omitempty" jsonschema:"description=Working directory. Defaults to ~/work"`
 	TimeoutSeconds int    `json:"timeout_seconds,omitempty" jsonschema:"description=Seconds before the command is killed. Default 120 and at most 600"`
+	Background     bool   `json:"background,omitempty" jsonschema:"description=Run it in the background and return a process id at once, for servers, long builds or downloads. Check on it with the process tool"`
 }
 
 func (s *sandboxTools) shell(ctx context.Context, in ShellInput) (string, error) {
@@ -92,6 +102,13 @@ func (s *sandboxTools) shell(ctx context.Context, in ShellInput) (string, error)
 	req := sandbox.ExecRequest{Command: in.Command, Timeout: timeout}
 	if in.Cwd != "" {
 		req.Dir = sandbox.Resolve(env, in.Cwd)
+	}
+	if in.Background {
+		id, err := startBackground(ctx, env, in.Command, req.Dir)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("started in the background as process %s; check on it with the process tool", id), nil
 	}
 	res, err := env.Exec(ctx, req)
 	if err != nil {

@@ -16,6 +16,8 @@ const (
 	TurnIDName        = "turn"
 	ApprovalIDName    = "approval"
 	WakeupIDName      = "wakeup"
+	MemoryIDName      = "memory"
+	FileIDName        = "file"
 )
 
 type TurnStatus string
@@ -76,6 +78,22 @@ type BotMessage struct {
 	TurnID    string     `gorm:"size:64;not null;index"`
 	Citations []Citation `gorm:"type:text;serializer:json"`
 	Steps     []Step     `gorm:"type:text;serializer:json"`
+	// Todo is the plan the agent kept while writing the message.
+	Todo []TodoItem `gorm:"type:text;serializer:json"`
+}
+
+type TodoStatus string
+
+const (
+	TodoPending    TodoStatus = "pending"
+	TodoInProgress TodoStatus = "in_progress"
+	TodoDone       TodoStatus = "done"
+)
+
+// TodoItem is one step of the agent's plan for a turn.
+type TodoItem struct {
+	Text   string     `json:"text"`
+	Status TodoStatus `json:"status"`
 }
 
 // Step is a tool call the bot made while writing a message.
@@ -119,6 +137,10 @@ type Turn struct {
 	// conversation (tool calls, tool results, final answer), replayed to the
 	// model in later turns.
 	Messages string `gorm:"type:text"`
+	// LiveSteps are the tool calls made so far, shown while the turn runs.
+	LiveSteps []Step `gorm:"type:text;serializer:json"`
+	// Todo is the agent's current plan, shown while the turn runs.
+	Todo []TodoItem `gorm:"type:text;serializer:json"`
 }
 
 func (m *Chat) BeforeCreate(*gorm.DB) error        { setID(&m.ID, ChatIDName); return nil }
@@ -231,3 +253,45 @@ type ChatWakeup struct {
 }
 
 func (m *ChatWakeup) BeforeCreate(*gorm.DB) error { setID(&m.ID, WakeupIDName); return nil }
+
+type MemoryKind string
+
+const (
+	// MemoryFact is short, and always in the agent's system prompt.
+	MemoryFact MemoryKind = "fact"
+	// MemorySkill is a longer how-to; only its title is in the system prompt,
+	// and the agent reads it when needed.
+	MemorySkill MemoryKind = "skill"
+)
+
+// UserMemory is something the agent remembers about a user, across chats.
+type UserMemory struct {
+	ID     string `gorm:"primaryKey;size:64"`
+	UserID string `gorm:"size:64;not null;index"`
+	User   User
+	Kind   MemoryKind `gorm:"size:16;not null"`
+	// Title names a skill; facts may leave it empty.
+	Title     string `gorm:"size:255;not null;default:''"`
+	Content   string `gorm:"type:text;not null"`
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// ChatFile is a file the agent shared with the user in a chat, copied from
+// its machine.
+type ChatFile struct {
+	ID     string `gorm:"primaryKey;size:64"`
+	ChatID string `gorm:"size:64;not null;index"`
+	Chat   Chat
+	// TurnID and CallID are the tool call that shared it.
+	TurnID    string `gorm:"size:64;not null;index:idx_chat_files_call,priority:1"`
+	CallID    string `gorm:"size:255;not null;index:idx_chat_files_call,priority:2"`
+	Name      string `gorm:"size:255;not null"`
+	MIMEType  string `gorm:"size:255;not null"`
+	Size      int64  `gorm:"not null"`
+	Data      []byte `gorm:"not null"`
+	CreatedAt time.Time
+}
+
+func (m *UserMemory) BeforeCreate(*gorm.DB) error { setID(&m.ID, MemoryIDName); return nil }
+func (m *ChatFile) BeforeCreate(*gorm.DB) error   { setID(&m.ID, FileIDName); return nil }

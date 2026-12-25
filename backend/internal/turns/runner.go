@@ -16,6 +16,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 	"github.com/cottand/ave/internal/agent"
+	"github.com/cottand/ave/internal/agent/tools"
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
 	"github.com/cottand/ave/internal/sandbox"
@@ -200,7 +201,23 @@ func (r *Runner) reply(turn *domain.Turn, ag *agent.Agent, paused bool, choice a
 	if err != nil {
 		return agent.Result{}, err
 	}
-	ctx, cancel := context.WithTimeout(guard.WithRun(sandbox.WithChat(r.ctx, chatID), run), r.opts.Timeout)
+	memory, err := r.memory(chatID)
+	if err != nil {
+		return agent.Result{}, err
+	}
+	ctx := agent.WithMemory(guard.WithRun(sandbox.WithChat(r.ctx, chatID), run), memory)
+	ctx = agent.WithProgress(ctx, func(steps []agent.Step) {
+		live := make([]domain.Step, len(steps))
+		for i, st := range steps {
+			live[i] = domain.Step{CallID: st.CallID, Tool: st.Tool, Label: st.Label}
+		}
+		if err := r.opts.Store.SetTurnLiveSteps(context.WithoutCancel(r.ctx), turn.ID, live); err != nil {
+			slog.Warn("saving live steps", "turn", turn.ID, "err", err)
+			return
+		}
+		r.opts.Hub.Publish(chatID)
+	})
+	ctx, cancel := context.WithTimeout(ctx, r.opts.Timeout)
 	defer cancel()
 
 	if paused {
@@ -211,6 +228,22 @@ func (r *Runner) reply(turn *domain.Turn, ag *agent.Agent, paused bool, choice a
 		return agent.Result{}, fmt.Errorf("loading turn messages: %w", err)
 	}
 	return ag.Reply(ctx, Transcript(msgs, turnMsgs), choice, turn.ID)
+}
+
+// memory is what the agent remembers about the chat's user, for its prompt.
+func (r *Runner) memory(chatID string) (string, error) {
+	chat, err := r.opts.Store.GetChat(r.ctx, chatID)
+	if err != nil {
+		return "", fmt.Errorf("loading chat: %w", err)
+	}
+	if chat.UserID == "" {
+		return "", nil
+	}
+	mems, err := r.opts.Store.UserMemories(r.ctx, chat.UserID)
+	if err != nil {
+		return "", fmt.Errorf("loading memory: %w", err)
+	}
+	return tools.MemoryPrompt(mems), nil
 }
 
 func (r *Runner) resume(ctx context.Context, turn *domain.Turn, ag *agent.Agent, choice agent.Choice) (agent.Result, error) {

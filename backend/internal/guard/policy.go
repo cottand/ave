@@ -41,21 +41,30 @@ func ParseMode(s string) (Mode, bool) {
 }
 
 // readOnly tools only look at things, so no mode asks about them.
-var readOnly = map[string]bool{"web_search": true, "read_file": true, "list_wakeups": true}
+var readOnly = map[string]bool{
+	"web_search": true, "web_fetch": true, "read_file": true, "list_wakeups": true, "todo": true, "share_file": true,
+	"ask_user": true,
+	// The helper agent only has read-only tools.
+	"delegate": true,
+}
 
-// browserReadOnly are the browser actions that only look at the page.
-var browserReadOnly = map[string]bool{"snapshot": true, "get_text": true, "get_url": true, "screenshot": true}
+// readOnlyActions are the actions of multi-action tools that only look.
+var readOnlyActions = map[string]map[string]bool{
+	"browser": {"snapshot": true, "get_text": true, "get_url": true, "screenshot": true},
+	"memory":  {"read": true},
+	"process": {"list": true, "output": true, "wait": true},
+}
 
 func isReadOnly(c Call) bool {
 	if readOnly[c.Tool] {
 		return true
 	}
-	if c.Tool == "browser" {
+	if actions, ok := readOnlyActions[c.Tool]; ok {
 		var args struct {
 			Action string `json:"action"`
 		}
 		_ = json.Unmarshal([]byte(c.Arguments), &args)
-		return browserReadOnly[args.Action]
+		return actions[args.Action]
 	}
 	return false
 }

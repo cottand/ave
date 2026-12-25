@@ -41,7 +41,26 @@
   - `claude` (available with `ANTHROPIC_API_KEY` or `agent.claude.api_key`): eino-ext `agenticclaude`.
   - `fake` (available with `agent.fake.enabled`): echo, plus a scripted model for tests.
 
-  Tools (`internal/agent/tools`): `web_search` (DuckDuckGo, no key) for every model. Plugins would use Eino's types as
+  Tools (`internal/agent/tools`), for every model:
+  - `web_search` (DuckDuckGo, no key) and `web_fetch`, which turns a page or PDF into markdown (readability, then
+    html-to-markdown) on the ave server. Its dialer refuses private, loopback, link-local and CGNAT (Tailscale)
+    addresses on every connection, so redirects can't reach internal services.
+  - `memory`: per user (`user_memories`). Facts (short, at most 4000 characters in total) are always in the system
+    prompt; skills (titled how-tos) are listed by title and read on demand. It's added per run (`agent.WithMemory`), so
+    the prompt changes only when the memory does. The UI's Memory drawer lists, edits and adds them
+    (`/api/chats/:id/memory`).
+  - `todo`: the turn's plan, saved on the turn and copied to its message, and shown live as a checklist.
+  - `ask_user`: a question with optional choices. It records a pending approval and interrupts like the gate does, so
+    the turn awaits, the approval card renders it as buttons, and the answer comes back as the decision's reason. It
+    implements `agent.Ungated`, so the gate doesn't also ask about it.
+  - `delegate`: a research helper (`agent.NewDelegate`), a separate agent on the same model with only `web_search`,
+    `web_fetch` and `read_file` and no approver, returning just its report.
+  - With a sandbox: `shell` (with `background: true`; `process` lists, reads, waits on and kills; state lives under
+    `~/.ave/proc` on the machine) and `share_file` (`chat_files`, served from
+    `/api/chats/:id/turns/:turnId/files/:callId` with `Content-Security-Policy: sandbox`).
+  - Live progress: the agent reports tool calls as they're made (`agent.WithProgress`). The runner saves them on the
+    turn (`live_steps`) and publishes a change, so the page shows a running turn's steps and plan.
+  Plugins would use Eino's types as
   the boundary, with `AgenticMessage` JSON (its `Extra`/`any` fields serialize best-effort). `dev.sh` enables `fake`, and
   the others appear when their credentials do.
 - **Sandbox** (`internal/sandbox`): a Linux machine per chat for the agent (Hermes "terminal backend" style).
