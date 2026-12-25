@@ -492,7 +492,8 @@ func (h *handlers) retryTurn(c *gin.Context) {
 	c.Status(http.StatusAccepted)
 }
 
-// events streams a "changed" event whenever the chat's messages or turns change.
+// events streams a "changed" event whenever the chat's messages or turns
+// change, and a "ping" every sseHeartbeat.
 func (h *handlers) events(c *gin.Context) {
 	chatID := c.Param("id")
 	if !h.chatExists(c, chatID) {
@@ -517,7 +518,9 @@ func (h *handlers) events(c *gin.Context) {
 		case <-changes:
 			c.SSEvent("changed", "")
 		case <-heartbeat.C:
-			_, _ = c.Writer.WriteString(": ping\n\n")
+			// A named event rather than a comment, so the page can tell a
+			// quiet stream from a dead one.
+			c.SSEvent("ping", "")
 		}
 		c.Writer.Flush()
 	}

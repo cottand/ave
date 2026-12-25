@@ -49,11 +49,43 @@
 	const chatId = $derived(data.chatId);
 
 	$effect(() => {
-		const events = new EventSource(`/api/chats/${chatId}/events`);
-		events.addEventListener('changed', () => invalidate('app:chat'));
-		// Catch up on anything missed while the stream was reconnecting.
-		events.addEventListener('open', () => invalidate('app:chat'));
-		return () => events.close();
+		let events: EventSource | undefined;
+		let watchdog: ReturnType<typeof setTimeout> | undefined;
+		// The server pings every 25s. A stream silent for longer has died
+		// without the browser noticing (proxies can drop it), or gave up
+		// reconnecting, so start a new one.
+		const alive = () => {
+			clearTimeout(watchdog);
+			watchdog = setTimeout(connect, 60_000);
+		};
+		const connect = () => {
+			events?.close();
+			events = new EventSource(`/api/chats/${chatId}/events`);
+			events.addEventListener('changed', () => {
+				alive();
+				invalidate('app:chat');
+			});
+			events.addEventListener('ping', alive);
+			// Catch up on anything missed while the stream was reconnecting.
+			events.addEventListener('open', () => {
+				alive();
+				invalidate('app:chat');
+			});
+			alive();
+		};
+		connect();
+
+		// Phones suspend background tabs and installed apps; catch up when
+		// shown again.
+		const onVisible = () => {
+			if (document.visibilityState === 'visible') invalidate('app:chat');
+		};
+		document.addEventListener('visibilitychange', onVisible);
+		return () => {
+			clearTimeout(watchdog);
+			events?.close();
+			document.removeEventListener('visibilitychange', onVisible);
+		};
 	});
 
 	async function retry(turn: Turn) {
