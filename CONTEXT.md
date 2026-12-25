@@ -115,7 +115,8 @@
   refetches messages and active turns on each ping and renders "Thinking…" and failure rows.
 - **Frontend**: SvelteKit 3 SPA (adapter-static, `ssr = false`). Config lives in `vite.config.ts` (there is no
   `svelte.config.js`), and `#lib` replaces `$lib`. UI uses shadcn-svelte: components are copied into
-  `src/lib/components/ui` via the shadcn CLI and committed. The theme is the CSS variables in `src/app.css`. The chat
+  `src/lib/components/ui` via the shadcn CLI and committed. The theme is the CSS variables in `src/app.css`, light or
+  dark to match the system. The chat
   page uses `MessageScroller` + `Message` + `Bubble`, and `composer.svelte` posts messages and scrolls to the end.
 - **Packaging**: `nix build` produces the single `ave` binary. `nix build .#docker` (Linux only) produces a layered image
   (UID 1000, listening on `0.0.0.0:5955`, DB in the `/data` volume). `.github/workflows/image.yml` builds amd64 and arm64
