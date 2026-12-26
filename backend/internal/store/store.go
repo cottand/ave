@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -54,7 +55,7 @@ func (s *Store) Close() error {
 // Migrate applies the start schema. There are no incremental migrations:
 // schema changes are made here directly, wiping the database if needed.
 func (s *Store) Migrate(ctx context.Context) error {
-	return s.db.WithContext(ctx).AutoMigrate(
+	err := s.db.WithContext(ctx).AutoMigrate(
 		&domain.Chat{},
 		&domain.Bot{},
 		&domain.User{},
@@ -68,7 +69,15 @@ func (s *Store) Migrate(ctx context.Context) error {
 		&domain.ChatWakeup{},
 		&domain.UserMemory{},
 		&domain.ChatFile{},
+		&domain.ChatSummary{},
 	)
+	if err != nil {
+		return err
+	}
+	if err := s.db.WithContext(ctx).Exec(createSearchIndex).Error; err != nil {
+		return fmt.Errorf("creating search index: %w", err)
+	}
+	return s.reindex(ctx)
 }
 
 // EnsureDefaultChat returns the default chat, creating it if no chat exists.
@@ -175,7 +184,13 @@ func (s *Store) AddUserMessage(ctx context.Context, chatID string, user domain.U
 		Model:     choice.Model,
 		Effort:    choice.Effort,
 	}
-	if err := s.db.WithContext(ctx).Create(&m).Error; err != nil {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&m).Error; err != nil {
+			return err
+		}
+		return index(tx, chatID, SearchEntry{SourceID: m.ID, Kind: SearchUser, At: m.Timestamp, Text: m.Text})
+	})
+	if err != nil {
 		return Message{}, err
 	}
 	return Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &user, Choice: choice}, nil
@@ -274,6 +289,8 @@ type TurnOutput struct {
 	CacheReadTokens  int
 	CacheWriteTokens int
 	WebSearches      int
+	// ContextTokens is the prompt size of the turn's last model call.
+	ContextTokens int
 }
 
 // CompleteTurn stores the bot's reply and marks the turn succeeded.
@@ -298,6 +315,17 @@ func (s *Store) CompleteTurn(ctx context.Context, turn *domain.Turn, bot domain.
 		if err := tx.Create(&msg).Error; err != nil {
 			return err
 		}
+		// Tool calls come before the reply they led to.
+		started := now
+		if turn.StartedAt != nil {
+			started = *turn.StartedAt
+		}
+		entries := append(toolEntries(out.Messages, started), SearchEntry{SourceID: msg.ID, Kind: SearchBot, At: now, Text: msg.Text})
+		for _, e := range entries {
+			if err := index(tx, turn.ChatID, e); err != nil {
+				return err
+			}
+		}
 		turn.Status = domain.TurnSucceeded
 		turn.FinishedAt = &now
 		turn.Messages = out.Messages
@@ -306,8 +334,9 @@ func (s *Store) CompleteTurn(ctx context.Context, turn *domain.Turn, bot domain.
 		turn.CacheReadTokens = out.CacheReadTokens
 		turn.CacheWriteTokens = out.CacheWriteTokens
 		turn.WebSearches = out.WebSearches
+		turn.ContextTokens = out.ContextTokens
 		return tx.Select("status", "finished_at", "messages", "input_tokens", "output_tokens",
-			"cache_read_tokens", "cache_write_tokens", "web_searches").Updates(turn).Error
+			"cache_read_tokens", "cache_write_tokens", "web_searches", "context_tokens").Updates(turn).Error
 	})
 }
 

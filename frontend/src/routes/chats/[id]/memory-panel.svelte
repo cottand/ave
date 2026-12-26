@@ -129,9 +129,6 @@
 {/snippet}
 
 <div class="flex min-h-0 flex-col gap-5 overflow-y-auto">
-	<p class="text-muted-foreground text-sm">
-		What the agent remembers about you, in every chat. It saves these as you talk; you can edit or remove them here.
-	</p>
 	{#if error}
 		<p class="text-destructive text-sm">{error}</p>
 	{/if}

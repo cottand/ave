@@ -46,6 +46,14 @@ type Agent struct {
 	Claude        Claude    `mapstructure:"claude"`
 	ClaudeCLI     ClaudeCLI `mapstructure:"claude_cli"`
 	Fake          Fake      `mapstructure:"fake"`
+	Summarize     Summarize `mapstructure:"summarize"`
+}
+
+// Summarize is when a chat's older history is summarised for the model.
+type Summarize struct {
+	// ThresholdTokens is the context size that triggers a summary before the
+	// next turn; 0 never summarises.
+	ThresholdTokens int `mapstructure:"threshold_tokens"`
 }
 
 // Fake is the echo agent, for development without credentials.
@@ -134,6 +142,7 @@ func New() *viper.Viper {
 	v.SetDefault("agent.fake.enabled", false)
 	v.SetDefault("agent.system_prompt", defaultSystemPrompt)
 	v.SetDefault("agent.timeout", 30*time.Minute)
+	v.SetDefault("agent.summarize.threshold_tokens", 500000)
 	v.SetDefault("agent.claude.model", "claude-sonnet-5-6")
 	v.SetDefault("agent.claude.max_tokens", 8192)
 	v.SetDefault("agent.claude.api_key", "")

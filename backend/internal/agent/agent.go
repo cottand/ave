@@ -47,6 +47,7 @@ type Options struct {
 type Agent struct {
 	info        Info
 	catalog     Catalog
+	model       model.AgenticModel
 	agent       *adk.TypedChatModelAgent[*schema.AgenticMessage]
 	checkpoints adk.CheckPointStore
 }
@@ -79,7 +80,7 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 	if opts.Approver != nil && opts.Checkpoints == nil {
 		return nil, fmt.Errorf("an approver needs a checkpoint store")
 	}
-	return &Agent{info: opts.Info, catalog: opts.Catalog, agent: a, checkpoints: opts.Checkpoints}, nil
+	return &Agent{info: opts.Info, catalog: opts.Catalog, model: opts.Model, agent: a, checkpoints: opts.Checkpoints}, nil
 }
 
 // wrapTool turns a failing call into a result the model can react to (fix a
@@ -204,6 +205,9 @@ type Result struct {
 	Citations []Citation
 	Steps     []Step
 	Usage     Usage
+	// ContextTokens is the size of the run's last model call: its prompt and
+	// reply, which the next turn starts from.
+	ContextTokens int
 	// Interrupted is set when the run paused for approvals; Messages then
 	// holds what it produced so far.
 	Interrupted *Interruption
@@ -236,15 +240,19 @@ func (a *Agent) Resume(ctx context.Context, checkpoint string, choice Choice, de
 	return collect(ctx, events, prior)
 }
 
-func (a *Agent) runOptions(choice Choice, checkpoint string) []adk.AgentRunOption {
-	var modelOpts []model.Option
+func (a *Agent) modelOptions(choice Choice) []model.Option {
+	var opts []model.Option
 	if name := a.catalog.ModelName(choice.Model); name != "" {
-		modelOpts = append(modelOpts, model.WithModel(name))
+		opts = append(opts, model.WithModel(name))
 	}
 	if choice.Effort != "" {
-		modelOpts = append(modelOpts, WithEffort(choice.Effort))
+		opts = append(opts, WithEffort(choice.Effort))
 	}
-	opts := []adk.AgentRunOption{adk.WithChatModelOptions(modelOpts)}
+	return opts
+}
+
+func (a *Agent) runOptions(choice Choice, checkpoint string) []adk.AgentRunOption {
+	opts := []adk.AgentRunOption{adk.WithChatModelOptions(a.modelOptions(choice))}
 	if a.checkpoints != nil && checkpoint != "" {
 		opts = append(opts, adk.WithCheckPointID(checkpoint))
 	}
@@ -337,6 +345,9 @@ func summarize(msgs []*schema.AgenticMessage) (Result, error) {
 	for _, m := range msgs {
 		if m.Role == schema.AgenticRoleTypeAssistant {
 			addUsage(&res.Usage, m.ResponseMeta)
+			if m.ResponseMeta != nil && m.ResponseMeta.TokenUsage != nil {
+				res.ContextTokens = m.ResponseMeta.TokenUsage.PromptTokens + m.ResponseMeta.TokenUsage.CompletionTokens
+			}
 		}
 		for _, b := range m.ContentBlocks {
 			switch {
@@ -385,7 +396,7 @@ func step(call *schema.FunctionToolCall) Step {
 		return Step{CallID: call.CallID, Tool: call.Name, Label: fmt.Sprintf("%d/%d", done, len(items))}
 	}
 	label := call.Name
-	for _, key := range []string{"query", "command", "url", "path", "question", "task", "id"} {
+	for _, key := range []string{"query", "command", "url", "path", "question", "task", "id", "source_id"} {
 		if s, ok := args[key].(string); ok && strings.TrimSpace(s) != "" {
 			label = s
 			break

@@ -18,6 +18,7 @@ const (
 	WakeupIDName      = "wakeup"
 	MemoryIDName      = "memory"
 	FileIDName        = "file"
+	SummaryIDName     = "summary"
 )
 
 type TurnStatus string
@@ -141,6 +142,9 @@ type Turn struct {
 	LiveSteps []Step `gorm:"type:text;serializer:json"`
 	// Todo is the agent's current plan, shown while the turn runs.
 	Todo []TodoItem `gorm:"type:text;serializer:json"`
+	// ContextTokens is the prompt size of the turn's last model call, which
+	// decides when the chat is summarised.
+	ContextTokens int `gorm:"not null;default:0"`
 }
 
 func (m *Chat) BeforeCreate(*gorm.DB) error        { setID(&m.ID, ChatIDName); return nil }
@@ -293,5 +297,22 @@ type ChatFile struct {
 	CreatedAt time.Time
 }
 
-func (m *UserMemory) BeforeCreate(*gorm.DB) error { setID(&m.ID, MemoryIDName); return nil }
-func (m *ChatFile) BeforeCreate(*gorm.DB) error   { setID(&m.ID, FileIDName); return nil }
+// ChatSummary stands in for a chat's history up to a turn when the history
+// is replayed to the model. The messages it covers stay in the database.
+type ChatSummary struct {
+	ID     string `gorm:"primaryKey;size:64"`
+	ChatID string `gorm:"size:64;not null;index"`
+	Chat   Chat
+	Text   string `gorm:"type:text;not null"`
+	// ThroughTurnID is the last turn it covers, and ThroughAt the time of that
+	// turn's last message: later messages are replayed as they are.
+	ThroughTurnID string    `gorm:"size:64;not null"`
+	ThroughAt     time.Time `gorm:"not null"`
+	// TokensBefore is the context size that triggered it.
+	TokensBefore int `gorm:"not null"`
+	CreatedAt    time.Time
+}
+
+func (m *ChatSummary) BeforeCreate(*gorm.DB) error { setID(&m.ID, SummaryIDName); return nil }
+func (m *UserMemory) BeforeCreate(*gorm.DB) error  { setID(&m.ID, MemoryIDName); return nil }
+func (m *ChatFile) BeforeCreate(*gorm.DB) error    { setID(&m.ID, FileIDName); return nil }

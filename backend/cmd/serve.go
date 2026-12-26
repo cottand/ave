@@ -86,12 +86,13 @@ var serveCmd = &cobra.Command{
 		}
 
 		runner := turns.New(turns.Options{
-			Store:       st,
-			Agents:      agents,
-			Bots:        bots,
-			Hub:         hub,
-			Timeout:     cfg.Agent.Timeout,
-			Checkpoints: st.Checkpoints(),
+			Store:              st,
+			Agents:             agents,
+			Bots:               bots,
+			Hub:                hub,
+			Timeout:            cfg.Agent.Timeout,
+			Checkpoints:        st.Checkpoints(),
+			SummarizeThreshold: cfg.Agent.Summarize.ThresholdTokens,
 		})
 		if err := runner.Start(ctx); err != nil {
 			return fmt.Errorf("starting turn runner: %w", err)
@@ -299,10 +300,14 @@ func newTools(ctx context.Context, cfg config.Config, st *store.Store, provider 
 	if err != nil {
 		return toolset{}, fmt.Errorf("creating todo tool: %w", err)
 	}
+	chatSearch, err := tools.NewChatSearch(st)
+	if err != nil {
+		return toolset{}, fmt.Errorf("creating chat search tool: %w", err)
+	}
 	ts := toolset{
-		all:      append([]tool.BaseTool{webSearch, webFetch, memory, todo, tools.NewAskUser(st)}, wakeupTools...),
+		all:      append([]tool.BaseTool{webSearch, webFetch, memory, todo, tools.NewAskUser(st), chatSearch}, wakeupTools...),
 		research: []tool.BaseTool{webSearch, webFetch},
-		prompt:   cfg.Agent.SystemPrompt + "\n\n" + tools.WakeupPrompt,
+		prompt:   cfg.Agent.SystemPrompt + "\n\n" + tools.WakeupPrompt + "\n\n" + tools.ChatSearchPrompt,
 	}
 	if provider == nil {
 		return ts, nil

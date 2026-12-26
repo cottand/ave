@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -34,6 +35,9 @@ type Options struct {
 	// Checkpoints holds turns paused for approvals; nil when the agent never
 	// asks.
 	Checkpoints *store.Checkpoints
+	// SummarizeThreshold is the context size, in tokens, at which a chat's
+	// older history is summarised before its next turn; 0 never summarises.
+	SummarizeThreshold int
 }
 
 type Runner struct {
@@ -141,6 +145,8 @@ func (r *Runner) runNext(chatID string) bool {
 	}
 	ag := r.opts.Agents.For(kind)
 	info := ag.Info()
+	// StartTurn clears a retried turn's error, which may call for a summary.
+	retriedErr := turn.Error
 	modelName := cmp.Or(ag.Catalog().ModelName(choice.Model), info.Model)
 	if err := r.opts.Store.StartTurn(r.ctx, turn, store.TurnAgent{Kind: info.Kind, Model: modelName}); err != nil {
 		log.Error("starting turn", "err", err)
@@ -149,7 +155,7 @@ func (r *Runner) runNext(chatID string) bool {
 	r.opts.Hub.Publish(chatID)
 	defer r.opts.Hub.Publish(chatID)
 
-	res, err := r.reply(turn, ag, paused, agent.Choice{Kind: info.Kind, Model: choice.Model, Effort: choice.Effort})
+	res, err := r.reply(turn, ag, paused, agent.Choice{Kind: info.Kind, Model: choice.Model, Effort: choice.Effort}, retriedErr)
 	// Persist the outcome even when the runner is shutting down.
 	saveCtx := context.WithoutCancel(r.ctx)
 	if err == nil && res.Interrupted != nil {
@@ -191,7 +197,7 @@ func (r *Runner) runNext(chatID string) bool {
 
 // reply runs a turn, resuming it from its checkpoint when it was paused for
 // approvals.
-func (r *Runner) reply(turn *domain.Turn, ag *agent.Agent, paused bool, choice agent.Choice) (agent.Result, error) {
+func (r *Runner) reply(turn *domain.Turn, ag *agent.Agent, paused bool, choice agent.Choice, retriedErr string) (agent.Result, error) {
 	chatID := turn.ChatID
 	msgs, err := r.opts.Store.ChatMessages(r.ctx, chatID)
 	if err != nil {
@@ -227,7 +233,96 @@ func (r *Runner) reply(turn *domain.Turn, ag *agent.Agent, paused bool, choice a
 	if err != nil {
 		return agent.Result{}, fmt.Errorf("loading turn messages: %w", err)
 	}
-	return ag.Reply(ctx, Transcript(msgs, turnMsgs), choice, turn.ID)
+	summary, err := r.summarize(ctx, turn, ag, choice, msgs, turnMsgs, retriedErr)
+	if err != nil {
+		// Carry on with the full history: the turn may still fit.
+		slog.Warn("summarising chat", "chat", chatID, "turn", turn.ID, "err", err)
+	}
+	return ag.Reply(ctx, TranscriptFrom(msgs, turnMsgs, summary), choice, turn.ID)
+}
+
+// keepTurns are the latest turns a summary leaves word for word.
+const keepTurns = 3
+
+// contextError matches model errors about a prompt over the context limit.
+var contextError = regexp.MustCompile(`(?i)prompt is too long|context (length|window|limit)|too many (input )?tokens`)
+
+// summarize returns the chat's latest summary, writing a new one first when
+// the previous turn's context reached the threshold or overflowed it. The
+// new summary covers everything but the last keepTurns turns.
+func (r *Runner) summarize(ctx context.Context, turn *domain.Turn, ag *agent.Agent, choice agent.Choice, msgs []store.Message, turnMsgs map[string]string, retriedErr string) (*domain.ChatSummary, error) {
+	prior, err := r.opts.Store.LatestSummary(ctx, turn.ChatID)
+	if err != nil || r.opts.SummarizeThreshold <= 0 {
+		return prior, err
+	}
+	last, err := r.opts.Store.LastTurn(ctx, turn.ChatID)
+	if err != nil {
+		return prior, err
+	}
+	due := contextError.MatchString(retriedErr) ||
+		(last != nil && (last.ContextTokens >= r.opts.SummarizeThreshold || contextError.MatchString(last.Error)))
+	if !due {
+		return prior, nil
+	}
+
+	// The turns since the previous summary, oldest first, without this one.
+	var order []string
+	seen := map[string]bool{}
+	covered := prior != nil
+	for _, m := range msgs {
+		if m.TurnID == "" || m.TurnID == turn.ID || seen[m.TurnID] {
+			continue
+		}
+		seen[m.TurnID] = true
+		if covered {
+			if m.TurnID == prior.ThroughTurnID {
+				covered = false
+			}
+			continue
+		}
+		order = append(order, m.TurnID)
+	}
+	if len(order) < 2 {
+		return prior, nil
+	}
+	summarised := order[:len(order)-min(keepTurns, len(order)-1)]
+	in := map[string]bool{}
+	for _, id := range summarised {
+		in[id] = true
+	}
+	var old []store.Message
+	var through time.Time
+	for _, m := range msgs {
+		if in[m.TurnID] {
+			old = append(old, m)
+			if m.Timestamp.After(through) {
+				through = m.Timestamp
+			}
+		}
+	}
+
+	if err := r.opts.Store.SetTurnLiveSteps(ctx, turn.ID, []domain.Step{{Tool: "summarize", Label: "conversation"}}); err == nil {
+		r.opts.Hub.Publish(turn.ChatID)
+	}
+	priorText := ""
+	if prior != nil {
+		priorText = prior.Text
+	}
+	text, err := ag.Summarize(ctx, priorText, Transcript(old, turnMsgs), choice)
+	if err != nil {
+		return prior, err
+	}
+	tokens := 0
+	if last != nil {
+		tokens = last.ContextTokens
+	}
+	sum := &domain.ChatSummary{ChatID: turn.ChatID, Text: text, ThroughTurnID: summarised[len(summarised)-1], ThroughAt: through, TokensBefore: tokens}
+	if err := r.opts.Store.SaveSummary(context.WithoutCancel(ctx), sum); err != nil {
+		return prior, err
+	}
+	slog.Info("chat summarised", "chat", turn.ChatID, "turns", len(summarised), "tokensBefore", tokens)
+	r.opts.Hub.Publish(turn.ChatID)
+	return sum, nil
 }
 
 // memory is what the agent remembers about the chat's user, for its prompt.
@@ -353,6 +448,34 @@ func (r *Runner) output(ctx context.Context, turnID string, res agent.Result) (s
 // calls and results. User messages not yet claimed by a turn are left for the
 // next turn, and consecutive user messages are merged.
 func Transcript(msgs []store.Message, turnMsgs map[string]string) []*schema.AgenticMessage {
+	return TranscriptFrom(msgs, turnMsgs, nil)
+}
+
+// TranscriptFrom is Transcript starting from a summary: it stands in for the
+// turns it covers, and later messages follow as they are.
+func TranscriptFrom(msgs []store.Message, turnMsgs map[string]string, summary *domain.ChatSummary) []*schema.AgenticMessage {
+	if summary != nil {
+		covered := map[string]bool{}
+		for _, m := range msgs {
+			if m.TurnID == "" {
+				continue
+			}
+			covered[m.TurnID] = true
+			if m.TurnID == summary.ThroughTurnID {
+				break
+			}
+		}
+		if !covered[summary.ThroughTurnID] {
+			covered = nil
+		}
+		var rest []store.Message
+		for _, m := range msgs {
+			if !covered[m.TurnID] {
+				rest = append(rest, m)
+			}
+		}
+		msgs = rest
+	}
 	turnOrder := map[string]int{}
 	var claimed []store.Message
 	for _, m := range msgs {
@@ -373,6 +496,11 @@ func Transcript(msgs []store.Message, turnMsgs map[string]string) []*schema.Agen
 
 	var out []*schema.AgenticMessage
 	var pending []string
+	if summary != nil {
+		pending = append(pending, agent.WrapUserText(summary.Text,
+			agent.Attr{Name: "source", Value: "summary"},
+			agent.Attr{Name: "through", Value: summary.ThroughAt.UTC().Format(time.RFC3339)}))
+	}
 	flush := func() {
 		if len(pending) > 0 {
 			out = append(out, agent.UserMessage(strings.Join(pending, "\n\n")))
@@ -430,6 +558,7 @@ func toOutput(res agent.Result) (store.TurnOutput, error) {
 		CacheReadTokens:  res.Usage.CacheReadTokens,
 		CacheWriteTokens: res.Usage.CacheWriteTokens,
 		WebSearches:      res.Usage.WebSearches,
+		ContextTokens:    res.ContextTokens,
 	}, nil
 }
 

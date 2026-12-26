@@ -58,6 +58,10 @@
   - With a sandbox: `shell` (with `background: true`; `process` lists, reads, waits on and kills; state lives under
     `~/.ave/proc` on the machine) and `share_file` (`chat_files`, served from
     `/api/chats/:id/turns/:turnId/files/:callId` with `Content-Security-Policy: sandbox`).
+  - `chat_search`: searches the chat's full history in an FTS5 table (`chat_search_index`, created with raw SQL in
+    `Store.Migrate` and backfilled when empty): user and bot messages, tool calls with their results (cut to 8k
+    characters) and summaries. Queries are quoted (`store.MatchQuery`), so model input can't break them;
+    `source_id` reads an entry with its neighbours.
   - Live progress: the agent reports tool calls as they're made (`agent.WithProgress`). The runner saves them on the
     turn (`live_steps`) and publishes a change, so the page shows a running turn's steps and plan.
   Plugins would use Eino's types as
@@ -110,6 +114,13 @@
     escaped, in any case and spacing, so attributes can't be forged. The system prompt explains the tag and has no date or time, and the
     attributes come only from stored messages, so a replayed transcript keeps its cached prefix. New metadata goes in
     as attributes.
+- **Summaries** (`turns.Runner.summarize`): each turn records the size of its last model call (`context_tokens`).
+  Before a fresh turn, if the previous turn reached `agent.summarize.threshold_tokens` (default 500k) or failed for
+  being too long, the turn's model summarises everything but the last 3 turns, folding in the previous summary
+  (`Agent.Summarize`; tool output cut to 2k characters). The summary is saved in `chat_summaries`, and
+  `TranscriptFrom` replays it, tagged `source="summary"`, followed by the messages after its cut-off. Messages are
+  never deleted: the UI shows a "Conversation summarised" divider at the cut-off, and `chat_search` finds what
+  summaries left out.
 - **Wakeups** (`internal/wakeups`, tools in `internal/agent/tools/wakeups.go`): the agent can wake itself up in a chat.
   - `chat_wakeups` rows hold a cron (`internal/schedule`: 5 fields or `@daily`/`@every`), its IANA time zone (default
     UTC), a prompt and a mode. Crons and zones are checked against strict patterns before parsing, so malformed input

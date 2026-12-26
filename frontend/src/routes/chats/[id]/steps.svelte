@@ -11,6 +11,8 @@
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import MessageCircleQuestionIcon from '@lucide/svelte/icons/message-circle-question-mark';
 	import PaperclipIcon from '@lucide/svelte/icons/paperclip';
+	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
+	import TextSearchIcon from '@lucide/svelte/icons/text-search';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import TerminalIcon from '@lucide/svelte/icons/terminal';
 	import WrenchIcon from '@lucide/svelte/icons/wrench';
@@ -163,6 +165,10 @@
 					<ActivityIcon />
 				{:else if step.tool === 'delegate'}
 					<BotIcon />
+				{:else if step.tool === 'summarize'}
+					<ScrollTextIcon />
+				{:else if step.tool === 'chat_search'}
+					<TextSearchIcon />
 				{:else}
 					<WrenchIcon />
 				{/if}
@@ -203,6 +209,12 @@
 					{processStep(step.label)}
 				{:else if step.tool === 'delegate'}
 					Delegated research: {step.label}
+				{:else if step.tool === 'summarize'}
+					Summarising the conversation
+				{:else if step.tool === 'chat_search'}
+					{step.label.startsWith('usermsg_') || step.label.startsWith('botmsg_') || step.label.startsWith('call_') || step.label.startsWith('summary_')
+						? 'Read back through the chat'
+						: `Searched the chat for “${step.label}”`}
 				{:else}
 					{step.tool}: {step.label}
 				{/if}

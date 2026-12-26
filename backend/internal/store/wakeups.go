@@ -153,6 +153,9 @@ func (s *Store) FireWakeup(ctx context.Context, wakeupID string, now time.Time, 
 			if err := tx.Create(&m).Error; err != nil {
 				return err
 			}
+			if err := index(tx, m.ChatID, SearchEntry{SourceID: m.ID, Kind: SearchUser, At: m.Timestamp, Text: m.Text}); err != nil {
+				return err
+			}
 			fired = true
 			ran := now.UTC()
 			w.LastRunAt = &ran

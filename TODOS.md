@@ -57,8 +57,8 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
 
 ## Conversation and context
 
-- **Context management**: wire Eino's `summarization` and `reduction` middlewares, both generic over AgenticMessage, as
-  `Handlers`. Persist summaries across turns, since the middleware only rewrites the state of one run.
+- **Context within a turn**: summaries happen between turns, so one very long turn can still overflow. Eino's
+  `reduction` middleware (trimming old tool results mid-run) would cover it.
 - **Busy-input modes**: besides batching, interrupt-and-restart and steering the running turn.
 
 ## UI

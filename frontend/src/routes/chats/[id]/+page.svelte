@@ -2,6 +2,7 @@
 	import AlarmClockIcon from '@lucide/svelte/icons/alarm-clock';
 	import AppWindowIcon from '@lucide/svelte/icons/app-window';
 	import BrainIcon from '@lucide/svelte/icons/brain';
+	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
@@ -24,6 +25,7 @@
 	import { clock, relativeTime } from '#lib/clock.svelte.ts';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
 	import * as Drawer from '#lib/components/ui/drawer/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Message from '#lib/components/ui/message/index.js';
@@ -273,7 +275,25 @@
 							<MessageScroller.Content class="gap-6 px-4 py-0 sm:px-8">
 								{#each data.messages as message (message.id)}
 									<MessageScroller.Item messageId={message.id}>
-										{#if message.kind === 'wakeup'}
+										{#if message.kind === 'summary'}
+											<div class="text-muted-foreground flex flex-col gap-2 py-2 text-xs">
+												<div class="flex items-center gap-3">
+													<div class="bg-border h-px flex-1"></div>
+													<ScrollTextIcon class="size-3.5" />
+													<span>Conversation summarised · <Timestamp iso={message.timestamp} /></span>
+													<div class="bg-border h-px flex-1"></div>
+												</div>
+												<Collapsible.Root class="flex flex-col items-center gap-2">
+													<Collapsible.Trigger class="hover:text-foreground underline underline-offset-4">Show summary</Collapsible.Trigger>
+													<Collapsible.Content class="bg-muted/40 border-border w-full rounded-lg border px-4 py-3 text-sm">
+														<p class="text-muted-foreground mb-2 text-xs">
+															The agent now sees this summary instead of the messages above; it can still search them.
+														</p>
+														<Markdown content={message.text} class="min-w-0" />
+													</Collapsible.Content>
+												</Collapsible.Root>
+											</div>
+										{:else if message.kind === 'wakeup'}
 											<Message.Root align="end" class="group/message">
 												<Message.Content>
 													<Bubble.Root align="end" variant="outline">

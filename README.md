@@ -23,6 +23,7 @@ with dots as underscores: `agent.claude.model` is `AVE_AGENT_CLAUDE_MODEL`.
 | `AVE_AGENT_FAKE_ENABLED` | `false` | Offers the echo agent, for development without credentials. |
 | `AVE_AGENT_SYSTEM_PROMPT` | built in | The bot's system prompt. |
 | `AVE_AGENT_TIMEOUT` | `30m` | Longest a turn may run (waiting for approval doesn't count). |
+| `AVE_AGENT_SUMMARIZE_THRESHOLD_TOKENS` | `500000` | Context size at which a chat's older history is summarised before the next turn; `0` never summarises. |
 | `AVE_AGENT_MAX_ITERATIONS` | `40` | Most model calls in one turn's tool loop. |
 | `AVE_AGENT_CLAUDE_MODEL` | `claude-sonnet-5-6` | Default model for the Claude API agent. |
 | `AVE_AGENT_CLAUDE_MAX_TOKENS` | `8192` | Maximum output tokens per Claude API call. |

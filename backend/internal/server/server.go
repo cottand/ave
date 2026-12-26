@@ -219,11 +219,31 @@ func (h *handlers) chatMessages(c *gin.Context) {
 		return
 	}
 
-	out := make([]messageJSON, len(msgs))
-	for i, m := range msgs {
-		out[i] = toMessageJSON(m)
+	summaries, err := h.store.ChatSummaries(c, chatID)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+
+	// A summary goes where it cuts the history: after the last message it
+	// covers, so the messages above it are what the model sees summarised.
+	out := make([]messageJSON, 0, len(msgs)+len(summaries))
+	next := 0
+	for _, m := range msgs {
+		for next < len(summaries) && summaries[next].ThroughAt.Before(m.Timestamp) {
+			out = append(out, toSummaryJSON(summaries[next]))
+			next++
+		}
+		out = append(out, toMessageJSON(m))
+	}
+	for ; next < len(summaries); next++ {
+		out = append(out, toSummaryJSON(summaries[next]))
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+func toSummaryJSON(s domain.ChatSummary) messageJSON {
+	return messageJSON{ID: s.ID, Kind: "summary", Timestamp: s.CreatedAt, Text: s.Text, Citations: []domain.Citation{}, Steps: []domain.Step{}}
 }
 
 type loginRequest struct {

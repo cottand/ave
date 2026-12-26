@@ -43,7 +43,7 @@ func ParseMode(s string) (Mode, bool) {
 // readOnly tools only look at things, so no mode asks about them.
 var readOnly = map[string]bool{
 	"web_search": true, "web_fetch": true, "read_file": true, "list_wakeups": true, "todo": true, "share_file": true,
-	"ask_user": true,
+	"ask_user": true, "chat_search": true,
 	// The helper agent only has read-only tools.
 	"delegate": true,
 }

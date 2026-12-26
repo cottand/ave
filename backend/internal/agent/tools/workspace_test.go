@@ -137,3 +137,30 @@ func mustMemories(t *testing.T, st *store.Store, ctx context.Context) []domain.U
 	}
 	return mems
 }
+
+func TestChatSearchTool(t *testing.T) {
+	st, chat, _, ctx := workspaceSetup(t)
+	user, _ := st.GetUser(ctx, chat.UserID)
+	msg, err := st.AddUserMessage(ctx, chat.ID, user, "my locker code is 4417", store.Choice{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	search, err := NewChatSearch(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := search.InvokableRun(ctx, `{"query":"locker code"}`)
+	if err != nil || !strings.Contains(out, "source_id "+msg.ID) || !strings.Contains(out, "«locker» «code»") {
+		t.Fatalf("search = %q, %v", out, err)
+	}
+	out, err = search.InvokableRun(ctx, `{"source_id":"`+msg.ID+`"}`)
+	if err != nil || !strings.Contains(out, "my locker code is 4417") || !strings.Contains(out, "(the result)") {
+		t.Fatalf("read = %q, %v", out, err)
+	}
+	if out, _ := search.InvokableRun(ctx, `{"query":"\"unbalanced OR"}`); !strings.Contains(out, "No matches") {
+		t.Fatalf("odd queries are taken literally: %q", out)
+	}
+	if _, err := search.InvokableRun(ctx, `{}`); err == nil {
+		t.Fatal("a query or source_id is needed")
+	}
+}

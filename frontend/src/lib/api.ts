@@ -16,7 +16,8 @@ export type ChatDetail = {
 export type Message = {
 	id: string;
 	// A wakeup message was posted by one of the agent's scheduled wakeups.
-	kind: 'user' | 'bot' | 'wakeup';
+	// A summary marks where older history was summarised for the model.
+	kind: 'user' | 'bot' | 'wakeup' | 'summary';
 	timestamp: string;
 	text: string;
 	author: { id: string; name: string };
