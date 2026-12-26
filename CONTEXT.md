@@ -220,6 +220,30 @@
   ping the page refetches messages, turns and wakeups (`app:chat`). The chat, catalog, settings and rules are loaded
   by the chat's layout (`app:chat-settings`), and refetched only when the user changes them. It renders "Thinking…"
   and failure rows.
+  The page only streams while visible, so a chat's subscribers are the people looking at it.
+- **Push notifications** (`internal/push`): Web Push (VAPID, `webpush-go`), so one implementation covers Android, iOS
+  (only for web apps installed to the Home Screen) and desktop browsers.
+  - The turn runner notifies when a turn replies, fails, awaits approval or asks a question (`ask_user`), unless the chat has event stream subscribers
+    (`Hub.Watched`). Someone looking at the chat on any device silences it on all of them. Approval notifications name
+    the tools but not their arguments, since they show on lock screens.
+  - `push_subscriptions` has a row per device (keyed by endpoint), owned by the session it was turned on in. Signing out
+    deletes it, and it stops working when the session expires, so a signed-out device doesn't show replies. Rows the push service answers 404 or
+    410 for are deleted, unless they are under a minute old: FCM sometimes says so about a subscription's first seconds,
+    so those are retried and kept. Endpoints must belong to a known push service (`push.ValidateSubscription`), because the server
+    makes requests to them.
+  - The VAPID key pair is generated on first start and kept in `push_keys`. Subscriptions are bound to it, so if the
+    database is recreated, a device subscribes again the next time it opens a chat.
+  - The browser's own subscription is what says notifications are on for a device (`src/lib/push.ts`). Opening a chat
+    registers it again for the signed-in user, which also covers signing in again and switching users.
+  - Encryption is the browsers' standard, RFC 8291: ECDH on P-256 and a 16 byte secret, through HKDF-SHA-256, to
+    AES-128-GCM. Browsers support nothing else yet; a post-quantum replacement is an early IETF draft
+    (`draft-thomson-webpush-hpke`). ECDH alone would fall to a quantum computer, but the secret is mixed in too, and only
+    the device and ave have it: it reaches ave when the device subscribes, never the push service. So what matters is that
+    the HTTPS in front of ave has a post-quantum key exchange. ave's own connections to push services offer one
+    (`X25519MLKEM768`, Go's default, so don't set `CurvePreferences`).
+  - Messages aren't padded, since padded ones are reported not to reach Android. Push services can tell how long a notification is.
+  - The service worker (`src/service-worker`) only shows notifications and handles taps; it caches nothing. It must show
+    every push, since iOS revokes subscriptions after silent ones.
 - **Frontend**: SvelteKit 3 SPA (adapter-static, `ssr = false`). Config lives in `vite.config.ts` (there is no
   `svelte.config.js`), and `#lib` replaces `$lib`. UI uses shadcn-svelte: components are copied into
   `src/lib/components/ui` via the shadcn CLI and committed. The theme is the CSS variables in `src/app.css`, light or

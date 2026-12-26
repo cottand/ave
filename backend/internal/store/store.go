@@ -71,6 +71,8 @@ func (s *Store) Migrate(ctx context.Context) error {
 		&domain.UserMemory{},
 		&domain.ChatFile{},
 		&domain.ChatSummary{},
+		&domain.PushSubscription{},
+		&domain.PushKeys{},
 		&domain.ChatSecret{},
 		&domain.ChatMCPServer{},
 		&domain.ChatMCPOAuth{},
@@ -683,9 +685,16 @@ func (s *Store) SessionUser(ctx context.Context, tokenHash string, now time.Time
 	return sess.User, err
 }
 
-// DeleteSession signs a browser out, and drops expired sessions.
+// DeleteSession signs a browser out, and drops expired sessions. Their devices
+// stop getting notifications.
 func (s *Store) DeleteSession(ctx context.Context, tokenHash string, now time.Time) error {
-	return s.db.WithContext(ctx).Where("id = ? OR expires_at <= ?", tokenHash, now.UTC()).Delete(&domain.Session{}).Error
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		ended := tx.Model(&domain.Session{}).Select("id").Where("id = ? OR expires_at <= ?", tokenHash, now.UTC())
+		if err := tx.Where("session_id IN (?)", ended).Delete(&domain.PushSubscription{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ? OR expires_at <= ?", tokenHash, now.UTC()).Delete(&domain.Session{}).Error
+	})
 }
 
 func (s *Store) GetUser(ctx context.Context, id string) (domain.User, error) {

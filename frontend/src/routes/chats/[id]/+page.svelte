@@ -28,6 +28,7 @@
 		type Wakeup
 	} from '#lib/api.ts';
 	import { clock, relativeTime } from '#lib/clock.svelte.ts';
+	import { clearNotifications } from '#lib/push.ts';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
@@ -46,6 +47,7 @@
 	import TodoList from './todo-list.svelte';
 	import BrowserView from './browser-view.svelte';
 	import Composer from './composer.svelte';
+	import PushToggle from './push-toggle.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -80,18 +82,26 @@
 			});
 			alive();
 		};
-		connect();
-
-		// Phones suspend background tabs and installed apps; catch up when
-		// shown again.
-		const onVisible = () => {
-			if (document.visibilityState === 'visible') invalidate('app:chat');
-		};
-		document.addEventListener('visibilitychange', onVisible);
-		return () => {
+		const disconnect = () => {
 			clearTimeout(watchdog);
 			events?.close();
-			document.removeEventListener('visibilitychange', onVisible);
+		};
+
+		// Only stream while shown: the server sends push notifications about
+		// chats nobody streams. Connecting again catches up.
+		const onVisibility = () => {
+			if (document.visibilityState === 'visible') {
+				connect();
+				clearNotifications(chatId);
+			} else {
+				disconnect();
+			}
+		};
+		onVisibility();
+		document.addEventListener('visibilitychange', onVisibility);
+		return () => {
+			disconnect();
+			document.removeEventListener('visibilitychange', onVisibility);
 		};
 	});
 
@@ -104,6 +114,8 @@
 			await invalidate('app:chat');
 		}
 	}
+
+	let pushHint = $state('');
 
 	async function signOut() {
 		await post('/api/logout');
@@ -249,28 +261,31 @@
 						</div>
 						<div class="text-xl font-semibold tracking-tight">ave</div>
 					</div>
-					<div class="hidden items-center gap-3 sm:flex">
-						<Button size="xs" variant={connectionsOpen ? 'secondary' : 'ghost'} onclick={() => (connectionsOpen = true)}>
-							<PlugIcon />
-							Connections
-						</Button>
-						<Button size="xs" variant={memoryOpen ? 'secondary' : 'ghost'} onclick={() => (memoryOpen = true)}>
-							<BrainIcon />
-							Memory
-						</Button>
-						{#if data.catalog.browser}
-							<Button
-								size="xs"
-								variant={browserOpen ? 'secondary' : 'ghost'}
-								aria-pressed={browserOpen}
-								onclick={() => (browserOpen = !browserOpen)}
-							>
-								<AppWindowIcon />
-								Browser
+					<div class="flex items-center gap-3">
+						<div class="hidden items-center gap-3 sm:flex">
+							<Button size="xs" variant={connectionsOpen ? 'secondary' : 'ghost'} onclick={() => (connectionsOpen = true)}>
+								<PlugIcon />
+								Connections
 							</Button>
-						{/if}
+							<Button size="xs" variant={memoryOpen ? 'secondary' : 'ghost'} onclick={() => (memoryOpen = true)}>
+								<BrainIcon />
+								Memory
+							</Button>
+							{#if data.catalog.browser}
+								<Button
+									size="xs"
+									variant={browserOpen ? 'secondary' : 'ghost'}
+									aria-pressed={browserOpen}
+									onclick={() => (browserOpen = !browserOpen)}
+								>
+									<AppWindowIcon />
+									Browser
+								</Button>
+							{/if}
+						</div>
+						<PushToggle bind:hint={pushHint} />
 						{#if data.chat.user}
-							<div class="text-muted-foreground text-xs">
+							<div class="text-muted-foreground hidden text-xs sm:block">
 								{data.chat.user.name} ·
 								<button type="button" class="hover:text-foreground underline underline-offset-4" onclick={signOut}>
 									Sign out
@@ -279,6 +294,9 @@
 						{/if}
 					</div>
 				</div>
+				{#if pushHint}
+					<p class="text-muted-foreground pt-1 text-xs" role="status">{pushHint}</p>
+				{/if}
 				{#if data.rules.length > 0}
 					<div class="text-muted-foreground flex flex-wrap items-center gap-1.5 pt-1 text-xs">
 						Always allowed here:

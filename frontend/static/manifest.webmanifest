@@ -1,4 +1,5 @@
 {
+	"id": "/",
 	"name": "ave",
 	"short_name": "ave",
 	"description": "Chat with an AI agent that can search the web and use a Linux machine.",
