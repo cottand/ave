@@ -28,10 +28,17 @@ import (
 const (
 	// ttl is how long push services keep a notification for an offline device.
 	ttl         = 24 * time.Hour
-	sendTimeout = 15 * time.Second
+	sendTimeout = 30 * time.Second
+	// settling is how long a new subscription is kept even if its push service
+	// says it is gone. FCM does so now and then in a subscription's first
+	// seconds, and then accepts it.
+	settling = time.Minute
 	// maxBodyRunes keeps payloads well under the 4 KB push services accept.
 	maxBodyRunes = 240
 )
+
+// settlingRetries are the waits between tries for a settling subscription.
+var settlingRetries = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}
 
 // Notification is what a device shows.
 type Notification struct {
@@ -60,7 +67,9 @@ type Notifier struct {
 	// Client is used to reach push services; nil means a default one.
 	Client *http.Client
 
-	wg sync.WaitGroup
+	// now is replaced by tests; nil means time.Now.
+	now func() time.Time
+	wg  sync.WaitGroup
 }
 
 // EnsureKeys returns the server's VAPID keys, generating them on first use.
@@ -107,6 +116,13 @@ func (n *Notifier) send(ctx context.Context, chatID string, note Notification) {
 			// Endpoints are secret: anyone who has one can try to push to it.
 			log := log.With("service", host(sub.Endpoint))
 			gone, err := n.sendTo(ctx, sub, p)
+			if gone && n.settling(sub) {
+				gone, err = n.retry(ctx, sub, p)
+				if gone {
+					log.Warn("push service doesn't know a new subscription yet")
+					return
+				}
+			}
 			if gone {
 				log.Info("push subscription expired")
 				err = n.Store.DeletePushSubscription(ctx, sub.Endpoint)
@@ -117,6 +133,30 @@ func (n *Notifier) send(ctx context.Context, chatID string, note Notification) {
 		})
 	}
 	wg.Wait()
+}
+
+// settling is whether a subscription is too new to believe that it is gone.
+func (n *Notifier) settling(sub domain.PushSubscription) bool {
+	now := time.Now
+	if n.now != nil {
+		now = n.now
+	}
+	return now().Sub(sub.CreatedAt) < settling
+}
+
+// retry sends to a settling subscription until its push service knows it.
+func (n *Notifier) retry(ctx context.Context, sub domain.PushSubscription, p payload) (gone bool, err error) {
+	for _, wait := range settlingRetries {
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return true, nil
+		}
+		if gone, err = n.sendTo(ctx, sub, p); !gone {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // sendTo delivers to one device. gone means its subscription no longer exists.

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cottand/ave/internal/config"
 	"github.com/cottand/ave/internal/domain"
@@ -82,8 +83,12 @@ func (d device) decrypt(t *testing.T, body []byte) payload {
 type service struct {
 	mu     sync.Mutex
 	status map[string]int
-	got    map[string][]byte
-	header http.Header
+	// settlesAfter is how many pushes a path answers with its status before
+	// accepting them; 0 means it never does.
+	settlesAfter map[string]int
+	tries        map[string]int
+	got          map[string][]byte
+	header       http.Header
 }
 
 func (s *service) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -92,11 +97,13 @@ func (s *service) RoundTrip(r *http.Request) (*http.Response, error) {
 	defer s.mu.Unlock()
 	if s.got == nil {
 		s.got = map[string][]byte{}
+		s.tries = map[string]int{}
 	}
+	s.tries[r.URL.Path]++
 	s.got[r.URL.Path] = body
 	s.header = r.Header
 	status := s.status[r.URL.Path]
-	if status == 0 {
+	if after := s.settlesAfter[r.URL.Path]; status == 0 || after > 0 && s.tries[r.URL.Path] > after {
 		status = http.StatusCreated
 	}
 	return &http.Response{StatusCode: status, Status: http.StatusText(status), Body: http.NoBody, Request: r}, nil
@@ -182,6 +189,7 @@ func TestSkipsWatchedChats(t *testing.T) {
 func TestForgetsExpiredDevices(t *testing.T) {
 	svc := &service{status: map[string]int{"/gone": http.StatusGone, "/busy": http.StatusTooManyRequests}}
 	n, st, chat := setup(t, svc)
+	n.now = func() time.Time { return time.Now().Add(settling) }
 	for _, path := range []string{"gone", "busy", "ok"} {
 		save(t, st, newDevice(t).subscription("https://web.push.apple.com/"+path, chat.UserID))
 	}
@@ -196,6 +204,33 @@ func TestForgetsExpiredDevices(t *testing.T) {
 		if strings.HasSuffix(s.Endpoint, "gone") {
 			t.Error("the expired subscription was kept")
 		}
+	}
+}
+
+func TestKeepsNewDevicesThatLookGone(t *testing.T) {
+	defer func(waits []time.Duration) { settlingRetries = waits }(settlingRetries)
+	settlingRetries = []time.Duration{time.Millisecond, time.Millisecond}
+	svc := &service{
+		status:       map[string]int{"/soon": http.StatusGone, "/later": http.StatusGone},
+		settlesAfter: map[string]int{"/soon": 2},
+	}
+	n, st, chat := setup(t, svc)
+	soon := newDevice(t)
+	save(t, st,
+		soon.subscription("https://fcm.googleapis.com/soon", chat.UserID),
+		newDevice(t).subscription("https://fcm.googleapis.com/later", chat.UserID),
+	)
+	n.Notify(chat.ID, Notification{Title: "Claude", Body: "hi"})
+	n.Wait()
+
+	if svc.tries["/soon"] != 3 || svc.tries["/later"] != 3 {
+		t.Errorf("tries = %v, want 3 each", svc.tries)
+	}
+	if got := soon.decrypt(t, svc.got["/soon"]); got.Body != "hi" {
+		t.Errorf("the retry sent %+v", got)
+	}
+	if subs, err := st.ChatPushSubscriptions(t.Context(), chat.ID); err != nil || len(subs) != 2 {
+		t.Errorf("subscriptions = %v, %v, want both kept", subs, err)
 	}
 }
 

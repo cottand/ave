@@ -171,7 +171,8 @@
     (`Hub.Watched`). Someone looking at the chat on any device silences it on all of them. Approval notifications name
     the tools but not their arguments, since they show on lock screens.
   - `push_subscriptions` has a row per device (keyed by endpoint), owned by a user. Rows the push service answers 404 or
-    410 for are deleted. Endpoints must belong to a known push service (`push.ValidateSubscription`), because the server
+    410 for are deleted, unless they are under a minute old: FCM sometimes says so about a subscription's first seconds,
+    so those are retried and kept. Endpoints must belong to a known push service (`push.ValidateSubscription`), because the server
     makes requests to them.
   - The VAPID key pair is generated on first start and kept in `push_keys`. Subscriptions are bound to it, so if the
     database is recreated, a device subscribes again the next time it opens a chat.
