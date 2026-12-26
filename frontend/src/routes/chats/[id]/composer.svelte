@@ -198,7 +198,7 @@
 			maxlength={10000}
 			disabled={sending}
 			onkeydown={(event) => {
-				if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+				if (event.key === 'Enter' && event.shiftKey && !event.isComposing) {
 					event.preventDefault();
 					form?.requestSubmit();
 				}
