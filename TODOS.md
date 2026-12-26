@@ -40,7 +40,6 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
   - command-prefix rules (e.g. always allow `npm test`);
   - deny rules;
   - per-user or global rules;
-  - approval notifications outside the chat;
   - classifier context beyond the current turn's request (recent tool results);
   - tuning the dangerous-pattern list.
 - **Cheaper safety classifier**: auto mode currently asks a Claude model (an extra CLI or API call per non-read-only
@@ -63,10 +62,16 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
 
 ## UI
 
-- **Notifications**: web push for the PWA (subscriptions, VAPID keys), sent automatically when a turn needs approval or
-  finishes while the user is away (e.g. a wakeup's turn), plus a small `notify` tool for reminders the agent decides
-  are worth a ping.
 - **Wakeup follow-ups**: describe crons in words in the UI ("every weekday at 9:00").
+- **Notification follow-ups**:
+  - approve or deny from the notification (action buttons, which iOS doesn't show);
+  - choose what notifies (replies, approvals, only wakeups);
+  - treat a visible but idle desktop tab as not watching;
+  - notice sooner when a watching device loses its network: its event stream looks open until TCP gives up, which
+    silences notifications meanwhile;
+  - retry when a push service is busy or down;
+  - an app icon badge with the unread count.
+  - a small `notify` tool, for reminders the agent decides are worth a ping.
 - **Trace for agent activity** (https://shadcn-svelte.com/docs/components/trace): render each turn's work as a full Trace,
   not just the current one-line steps:
   - a line per tool call with its status (running, error);

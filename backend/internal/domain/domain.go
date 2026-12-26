@@ -316,3 +316,24 @@ type ChatSummary struct {
 func (m *ChatSummary) BeforeCreate(*gorm.DB) error { setID(&m.ID, SummaryIDName); return nil }
 func (m *UserMemory) BeforeCreate(*gorm.DB) error  { setID(&m.ID, MemoryIDName); return nil }
 func (m *ChatFile) BeforeCreate(*gorm.DB) error    { setID(&m.ID, FileIDName); return nil }
+
+// PushSubscription is a device a user gets push notifications on, as its
+// browser's push service knows it.
+type PushSubscription struct {
+	Endpoint string `gorm:"primaryKey;type:text"`
+	UserID   string `gorm:"size:64;not null;index"`
+	User     User
+	// P256dh and Auth encrypt notifications so only the device can read them.
+	P256dh    string `gorm:"column:p256dh;size:128;not null"`
+	Auth      string `gorm:"size:64;not null"`
+	CreatedAt time.Time
+}
+
+// PushKeys is the single row with the server's VAPID key pair, base64url
+// encoded. Devices subscribe to the public key, so replacing the pair
+// invalidates every subscription.
+type PushKeys struct {
+	ID      uint   `gorm:"primaryKey"`
+	Public  string `gorm:"size:128;not null"`
+	Private string `gorm:"size:64;not null"`
+}

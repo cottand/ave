@@ -164,6 +164,22 @@
   existed are adopted by the oldest user at startup.
 - **Live updates**: `GET /api/chats/:id/events` is an SSE stream of "changed" pings from an in-process hub. The page
   refetches messages and active turns on each ping and renders "Thinking…" and failure rows.
+  The page only streams while visible, so a chat's subscribers are the people looking at it.
+- **Push notifications** (`internal/push`): Web Push (VAPID, `webpush-go`), so one implementation covers Android, iOS
+  (only for web apps installed to the Home Screen) and desktop browsers.
+  - The turn runner notifies when a turn replies, fails, awaits approval or asks a question (`ask_user`), unless the chat has event stream subscribers
+    (`Hub.Watched`). Someone looking at the chat on any device silences it on all of them. Approval notifications name
+    the tools but not their arguments, since they show on lock screens.
+  - `push_subscriptions` has a row per device (keyed by endpoint), owned by a user. Rows the push service answers 404 or
+    410 for are deleted, unless they are under a minute old: FCM sometimes says so about a subscription's first seconds,
+    so those are retried and kept. Endpoints must belong to a known push service (`push.ValidateSubscription`), because the server
+    makes requests to them.
+  - The VAPID key pair is generated on first start and kept in `push_keys`. Subscriptions are bound to it, so if the
+    database is recreated, a device subscribes again the next time it opens a chat.
+  - The browser's own subscription is what says notifications are on for a device (`src/lib/push.ts`). Opening a chat
+    registers it again for the chat's owner, which also covers switching users.
+  - The service worker (`src/service-worker`) only shows notifications and handles taps; it caches nothing. It must show
+    every push, since iOS revokes subscriptions after silent ones.
 - **Frontend**: SvelteKit 3 SPA (adapter-static, `ssr = false`). Config lives in `vite.config.ts` (there is no
   `svelte.config.js`), and `#lib` replaces `$lib`. UI uses shadcn-svelte: components are copied into
   `src/lib/components/ui` via the shadcn CLI and committed. The theme is the CSS variables in `src/app.css`, light or

@@ -20,6 +20,7 @@ import (
 	"github.com/cottand/ave/internal/agent/tools"
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
+	"github.com/cottand/ave/internal/push"
 	"github.com/cottand/ave/internal/sandbox"
 	"github.com/cottand/ave/internal/store"
 )
@@ -38,6 +39,9 @@ type Options struct {
 	// SummarizeThreshold is the context size, in tokens, at which a chat's
 	// older history is summarised before its next turn; 0 never summarises.
 	SummarizeThreshold int
+	// Notify tells the chat's user that a turn replied, failed, needs approval
+	// or asks a question; nil for no notifications.
+	Notify func(chatID string, n push.Notification)
 }
 
 type Runner struct {
@@ -147,6 +151,7 @@ func (r *Runner) runNext(chatID string) bool {
 	info := ag.Info()
 	// StartTurn clears a retried turn's error, which may call for a summary.
 	retriedErr := turn.Error
+	bot := r.opts.Bots[info.Kind]
 	modelName := cmp.Or(ag.Catalog().ModelName(choice.Model), info.Model)
 	if err := r.opts.Store.StartTurn(r.ctx, turn, store.TurnAgent{Kind: info.Kind, Model: modelName}); err != nil {
 		log.Error("starting turn", "err", err)
@@ -164,6 +169,7 @@ func (r *Runner) runNext(chatID string) bool {
 			return false
 		}
 		log.Info("turn awaiting approval", "approvals", len(res.Interrupted.Approvals))
+		r.notifyApproval(saveCtx, chatID, bot)
 		return true
 	}
 	var out store.TurnOutput
@@ -184,15 +190,57 @@ func (r *Runner) runNext(chatID string) bool {
 			log.Error("saving failed turn", "err", err)
 			return false
 		}
+		if r.ctx.Err() == nil {
+			r.notify(chatID, bot.Name+" couldn't reply", err.Error())
+		}
 		return true
 	}
 
-	if err := r.opts.Store.CompleteTurn(saveCtx, turn, r.opts.Bots[info.Kind], out); err != nil {
+	if err := r.opts.Store.CompleteTurn(saveCtx, turn, bot, out); err != nil {
 		log.Error("saving turn", "err", err)
 		return false
 	}
 	log.Info("turn succeeded", "steps", len(res.Steps), "inputTokens", res.Usage.InputTokens, "outputTokens", res.Usage.OutputTokens)
+	r.notify(chatID, bot.Name, out.Text)
 	return true
+}
+
+func (r *Runner) notify(chatID, title, body string) {
+	if r.opts.Notify != nil {
+		r.opts.Notify(chatID, push.Notification{Title: title, Body: body})
+	}
+}
+
+// notifyApproval says what a paused turn waits for: the agent's question, or
+// the tools it asks to use. It leaves out the tools' arguments, since
+// notifications show on lock screens.
+func (r *Runner) notifyApproval(ctx context.Context, chatID string, bot domain.Bot) {
+	title := bot.Name + " needs your approval"
+	pending, err := r.opts.Store.PendingApprovals(ctx, chatID)
+	if err != nil {
+		slog.Warn("loading approvals to notify about", "chat", chatID, "err", err)
+		r.notify(chatID, title, "")
+		return
+	}
+	if len(pending) == 0 {
+		// Answered while the turn was pausing.
+		return
+	}
+	var names []string
+	for _, a := range pending {
+		if a.Tool == tools.AskUserName {
+			var q tools.AskUserInput
+			if err := json.Unmarshal([]byte(a.Arguments), &q); err != nil {
+				slog.Warn("reading a question to notify about", "approval", a.ID, "err", err)
+			}
+			r.notify(chatID, bot.Name+" has a question", q.Question)
+			return
+		}
+		if !slices.Contains(names, a.Tool) {
+			names = append(names, a.Tool)
+		}
+	}
+	r.notify(chatID, title, "It wants to use "+strings.Join(names, ", "))
 }
 
 // reply runs a turn, resuming it from its checkpoint when it was paused for

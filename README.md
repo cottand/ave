@@ -44,9 +44,19 @@ with dots as underscores: `agent.claude.model` is `AVE_AGENT_CLAUDE_MODEL`.
 | `AVE_SANDBOX_SPRITES_IDLE_TIMEOUT` | `1m` | Idle time before a Sprite is stopped (it wakes on the next command). |
 | `AVE_SANDBOX_BROWSER_LOCALE` | `en-US` | Language of the agent's browser. |
 | `AVE_SANDBOX_BROWSER_TIMEZONE` | | Time zone of the agent's browser, e.g. `Europe/London`; empty keeps the machine's (UTC on Sprites). |
+| `AVE_PUSH_SUBJECT` | this repo's URL | Who push services can contact about your server: an `https:` URL or an email address. |
 | `ANTHROPIC_API_KEY` | | Claude API key, used when `AVE_AGENT_CLAUDE_API_KEY` is unset. Never passed to the CLI. |
 | `CLAUDE_CODE_OAUTH_TOKEN` | | Subscription token the CLI reads; also makes the subscription agent available. |
 | `SPRITES_TOKEN` | | Sprites token, used when `AVE_SANDBOX_SPRITES_TOKEN` is unset. |
 
 Agent kinds appear in the model picker when their credentials are present: the subscription agent when the `claude`
 CLI is logged in (or has a token), the API agent with an API key, and the echo agent when enabled.
+
+## Notifications
+
+The bell in a chat's header turns on push notifications for that device: for replies, failed replies, approval
+requests and questions, while nobody has the chat on screen.
+
+- ave must be served over HTTPS (or `localhost`), and the server must be able to reach the browsers' push services.
+- Android: works in the browser or installed.
+- iOS and iPadOS (16.4 or later): add ave to the Home Screen first (Share → Add to Home Screen) and open it from there.

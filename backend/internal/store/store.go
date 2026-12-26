@@ -70,6 +70,8 @@ func (s *Store) Migrate(ctx context.Context) error {
 		&domain.UserMemory{},
 		&domain.ChatFile{},
 		&domain.ChatSummary{},
+		&domain.PushSubscription{},
+		&domain.PushKeys{},
 	)
 	if err != nil {
 		return err

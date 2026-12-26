@@ -42,6 +42,9 @@ github.com/JohannesKaufmann/html-to-markdown/v2/plugin/commonmark
 # github.com/PuerkitoBio/goquery v1.10.3
 ## explicit; go 1.23.0
 github.com/PuerkitoBio/goquery
+# github.com/SherClockHolmes/webpush-go v1.4.0
+## explicit; go 1.13
+github.com/SherClockHolmes/webpush-go
 # github.com/andybalholm/cascadia v1.3.4
 ## explicit; go 1.25.0
 github.com/andybalholm/cascadia
@@ -371,6 +374,9 @@ github.com/goccy/go-yaml/token
 # github.com/gogs/chardet v0.0.0-20211120154057-b7413eaefb8f
 ## explicit
 github.com/gogs/chardet
+# github.com/golang-jwt/jwt/v5 v5.4.0
+## explicit; go 1.21
+github.com/golang-jwt/jwt/v5
 # github.com/golang/groupcache v0.0.0-20210331224755-41bb18bfe9da
 ## explicit
 github.com/golang/groupcache/lru

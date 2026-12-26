@@ -31,6 +31,13 @@ func (h *Hub) Subscribe(chatID string) (<-chan struct{}, func()) {
 	}
 }
 
+// Watched is whether the chat has subscribers.
+func (h *Hub) Watched(chatID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.subs[chatID]) > 0
+}
+
 func (h *Hub) Publish(chatID string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

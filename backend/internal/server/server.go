@@ -39,6 +39,8 @@ type Options struct {
 	// Sandbox and Lease enable the live browser view; nil without a sandbox.
 	Sandbox sandbox.Provider
 	Lease   *browser.Lease
+	// PushPublicKey is the VAPID key browsers subscribe with.
+	PushPublicKey string
 }
 
 func init() {
@@ -57,6 +59,7 @@ func New(opts Options) *gin.Engine {
 	h := &handlers{
 		dev: opts.Dev, store: opts.Store, turns: opts.Turns, hub: opts.Hub, agents: opts.Agents,
 		sandbox: opts.Sandbox, lease: opts.Lease, browserPort: browser.StreamPort,
+		pushPublicKey: opts.PushPublicKey,
 	}
 
 	api := r.Group("/api")
@@ -78,6 +81,9 @@ func New(opts Options) *gin.Engine {
 		c.JSON(http.StatusOK, out)
 	})
 	api.POST("/login", h.login)
+	api.GET("/push/key", h.pushKey)
+	api.DELETE("/push/subscriptions", h.deletePushSubscription)
+	api.PUT("/chats/:id/push/subscriptions", h.savePushSubscription)
 	api.GET("/chats", h.listChats)
 	api.GET("/chats/:id", h.getChat)
 	api.GET("/chats/:id/messages", h.chatMessages)
@@ -116,7 +122,8 @@ type handlers struct {
 	sandbox sandbox.Provider
 	lease   *browser.Lease
 	// browserPort is agent-browser's stream port inside the sandbox.
-	browserPort int
+	browserPort   int
+	pushPublicKey string
 }
 
 // agentJSON is what the pickers offer: every available agent kind with its

@@ -15,6 +15,7 @@ type Config struct {
 	Agent    Agent    `mapstructure:"agent"`
 	Tools    Tools    `mapstructure:"tools"`
 	Sandbox  Sandbox  `mapstructure:"sandbox"`
+	Push     Push     `mapstructure:"push"`
 }
 
 type Listen struct {
@@ -120,6 +121,13 @@ type Approval struct {
 	ClassifierModel string `mapstructure:"classifier_model"`
 }
 
+// Push is notifications to the devices users turned them on for.
+type Push struct {
+	// Subject is who push services can contact about this server: an https URL
+	// or an email address.
+	Subject string `mapstructure:"subject"`
+}
+
 type WebSearch struct {
 	MaxResults int `mapstructure:"max_results"`
 }
@@ -165,6 +173,8 @@ func New() *viper.Viper {
 	v.SetDefault("sandbox.sprites.idle_timeout", time.Minute)
 	v.SetDefault("sandbox.browser.locale", "en-US")
 	v.SetDefault("sandbox.browser.timezone", "")
+
+	v.SetDefault("push.subject", "https://github.com/cottand/ave")
 
 	v.SetEnvPrefix("ave")
 
