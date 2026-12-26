@@ -241,7 +241,7 @@
     the device and ave have it: it reaches ave when the device subscribes, never the push service. So what matters is that
     the HTTPS in front of ave has a post-quantum key exchange. ave's own connections to push services offer one
     (`X25519MLKEM768`, Go's default, so don't set `CurvePreferences`).
-  - Messages aren't padded, since padded ones don't reach Android. Push services can tell how long a notification is.
+  - Messages aren't padded, since padded ones are reported not to reach Android. Push services can tell how long a notification is.
   - The service worker (`src/service-worker`) only shows notifications and handles taps; it caches nothing. It must show
     every push, since iOS revokes subscriptions after silent ones.
 - **Frontend**: SvelteKit 3 SPA (adapter-static, `ssr = false`). Config lives in `vite.config.ts` (there is no

@@ -350,7 +350,7 @@ type PushSubscription struct {
 	UserID   string `gorm:"size:64;not null;index"`
 	User     User
 	// SessionID is the sign-in it belongs to, and ends with.
-	SessionID string `gorm:"size:64;not null;index"`
+	SessionID string `gorm:"size:64;not null;default:'';index"`
 	// P256dh and Auth encrypt notifications so only the device can read them.
 	P256dh    string `gorm:"column:p256dh;size:128;not null"`
 	Auth      string `gorm:"size:64;not null"`

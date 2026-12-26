@@ -182,7 +182,7 @@ func TestNotifiesOwnersDevices(t *testing.T) {
 	}
 }
 
-// Android devices don't get messages padded to webpush's default of 4096 bytes.
+// Android is reported not to get messages padded to webpush's default of 4096 bytes.
 // 2820 is the limit web-push-php keeps to for them.
 func TestMessagesAreSmallEnoughForAndroid(t *testing.T) {
 	svc := &service{}

@@ -179,9 +179,9 @@ func (n *Notifier) sendTo(ctx context.Context, sub domain.PushSubscription, p pa
 		HTTPClient: cmp.Or(n.Client, defaultClient),
 		Subscriber: strings.TrimPrefix(n.Subject, "mailto:"),
 		TTL:        int(ttl.Seconds()),
-		// Without a size, webpush pads every message to 4096 bytes, which
-		// Android doesn't get: Firefox's service refuses them, and Chrome is
-		// reported to drop them silently. This fits the message, unpadded.
+		// Without a size, webpush pads every message to 4096 bytes. Those are
+		// reported not to arrive on Android: Firefox's service refuses them,
+		// and Chrome drops them silently (webpush-go issue 95).
 		RecordSize:      uint32(len(body) + recordOverhead),
 		Urgency:         webpush.UrgencyHigh,
 		VAPIDPublicKey:  n.Keys.Public,
