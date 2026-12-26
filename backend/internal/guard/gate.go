@@ -8,6 +8,7 @@ import (
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
 	"github.com/cloudwego/eino/schema"
+	"github.com/cottand/ave/internal/domain"
 )
 
 // Call is a tool call to be checked.
@@ -34,10 +35,7 @@ type Approver interface {
 }
 
 // Decision is the user's answer to a pending approval, passed when resuming.
-type Decision struct {
-	Allow  bool
-	Reason string
-}
+type Decision = domain.Decision
 
 // Interrupt is the info attached to a run paused for an approval.
 type Interrupt struct {

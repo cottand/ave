@@ -99,7 +99,7 @@ func (r *Registry) ValidateSetting(key, value string) error {
 	}
 	for _, a := range r.agents {
 		if c := a.Catalog(); key == c.EffortSetting() {
-			return c.ValidateSetting(key, value)
+			return c.ValidateEffort(value)
 		}
 	}
 	return fmt.Errorf("unknown setting %q", key)

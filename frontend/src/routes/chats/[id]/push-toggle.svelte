@@ -6,14 +6,14 @@
 	import { disablePush, enablePush, syncPush, type PushState } from '#lib/push.ts';
 
 	// hint is what the user has to do, or what went wrong, for the page to show.
-	let { chatId, hint = $bindable('') }: { chatId: string; hint?: string } = $props();
+	let { hint = $bindable('') }: { hint?: string } = $props();
 
 	let status = $state<PushState>('unsupported');
 	let busy = $state(false);
 
 	$effect(() => {
 		let current = true;
-		syncPush(chatId)
+		syncPush()
 			.then((s) => {
 				if (current) status = s;
 			})
@@ -46,7 +46,7 @@
 		hint = '';
 		busy = true;
 		try {
-			status = status === 'on' ? await disablePush() : await enablePush(chatId);
+			status = status === 'on' ? await disablePush() : await enablePush();
 			hint = hints[status] ?? '';
 		} catch (e) {
 			hint = `Couldn't change notifications: ${e instanceof Error ? e.message : e}`;

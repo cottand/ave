@@ -14,8 +14,7 @@
   startup. `internal/store` holds the queries. There are no migrations: `Store.Migrate` (AutoMigrate) is the single
   start schema, edited in place, and the dev DB (`.dev/ave.db`) is deleted when the schema changes.
 - **Domain** (`internal/domain`): `Chat`, `User`, `Bot`, `UserMessage`, `BotMessage`. Messages have a timestamp, text,
-  a chat, and a user or bot author. Startup ensures a default chat and a default user. The API merges both message
-  kinds into one timeline sorted by timestamp.
+  a chat, and a user or bot author. The API merges both message kinds into one timeline sorted by timestamp.
 - **IDs** (`internal/id`): `<prefix>_<base58check(uuidv7)>`, with prefixes `chat`, `user`, `bot`, `usermsg`, `botmsg` and
   `turn`. IDs are set in GORM `BeforeCreate` hooks.
 - **Agents** (`internal/agent`): the bot runs on [Eino](https://github.com/cloudwego/eino) (v0.9, the Beta
@@ -114,6 +113,50 @@
     escaped, in any case and spacing, so attributes can't be forged. The system prompt explains the tag and has no date or time, and the
     attributes come only from stored messages, so a replayed transcript keeps its cached prefix. New metadata goes in
     as attributes.
+- **MCP connectors** (`internal/agent/tools/mcp.go`): per-chat remote MCP servers (`chat_mcp_servers`: name, URL,
+  Streamable HTTP or SSE, headers, auth header and prefix, `secret_id`, enabled, allowed tools) and `chat_secrets`
+  (name and value; plain text for now, and never returned by the API). Users manage both in the UI's Connections
+  drawer, where Test connects and lists the tools.
+  - Each turn connects to the chat's enabled servers (eino-ext `components/tool/mcp` over `mark3labs/mcp-go`) and runs
+    on `Agent.With`, a sibling agent with those tools added, since Eino fixes an agent's tools when it's built.
+  - Tools are named `<server>__<tool>`. They're never read-only, so they follow the approval mode.
+  - A server that fails to connect is left out and named in the turn's system prompt (`<mcp>` section).
+  - Remote servers only: http is accepted only on loopback, for development.
+  - OAuth (`internal/agent/tools/mcpoauth.go`, on mcp-go's `transport.OAuthHandler`): a server with `oauth` set signs
+    in instead of sending its secret. The flow:
+    - **Discovery.** It finds its authorization server from the MCP server's origin: protected resource metadata,
+      then authorization server metadata, then default endpoints.
+    - **Client.** Without an `oauth_client_id` it registers ave dynamically, once per redirect URI. With one, the
+      server's secret is that client's secret.
+    - **Sign-in.** "Sign in" posts to `/api/chats/:id/mcp/:mcpId/oauth`, which stores a PKCE verifier and a state
+      (10 minutes, single use) and returns the authorization URL.
+    - **Callback.** The provider returns to the public `/api/oauth/callback`. It has no session, since the
+      `SameSite=Strict` cookie isn't sent from another site, so the state alone ties it to the sign-in. It trades the
+      code for tokens and redirects to `/chats/:id?mcp=<name>`, or adds `&mcp_error=`. The page then opens
+      Connections with the result.
+    - **Redirect URI.** It is the start request's `Origin` plus the callback path, so it follows however the browser
+      reaches ave.
+    - **Storage.** Tokens, the client and the sign-in in progress are in `chat_mcp_oauth`, in plain text like
+      secrets and never returned by the API.
+    - **Turns.** Each turn connects with a database-backed `TokenStore`, so refreshed tokens are kept. A server with
+      no usable sign-in is left out with "the user needs to sign in". Changing a server's URL, OAuth setting,
+      client ID or metadata URL signs it out.
+    - **Per-server settings.** `oauth_metadata_url` names the authorization server's metadata, skipping discovery.
+      `oauth_auth_params` is a query string added to the authorization URL; it can't replace the flow's own
+      parameters (`tools.ReservedAuthParams`). Nothing is provider-specific in Go: presets fill these in.
+  - **Connector presets** (`routes/chats/[id]/connectors.ts`): "Add" first offers a preset, which fills in a server,
+    and the form shows only what that preset needs until "All settings" is opened. Secrets can be created inside
+    the server form.
+    - **Notion:** OAuth with dynamic client registration.
+    - **GitHub:** `https://api.githubcopilot.com/mcp/` with a personal access token as a bearer secret, since its
+      OAuth needs a pre-registered app.
+    - **Google:** one Workspace service per server (Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks), using
+      the scopes from Google's setup guide. The user brings a Web application client marked "Use this client for
+      an AI-powered agent", because Google has no dynamic client registration. The metadata URL is
+      `accounts.google.com`'s openid-configuration, because Google publishes discovery only at the path-aware URL,
+      which mcp-go doesn't try. The sign-in parameters are `access_type=offline&prompt=consent`, because Web
+      clients otherwise get no refresh token.
+    - **Custom:** the full form.
 - **Summaries** (`turns.Runner.summarize`): each turn records the size of its last model call (`context_tokens`).
   Before a fresh turn, if the previous turn reached `agent.summarize.threshold_tokens` (default 500k) or failed for
   being too long, the turn's model summarises everything but the last 3 turns, folding in the previous summary
@@ -158,26 +201,40 @@
   turn resumes from its checkpoint. A new message while a turn is awaiting denies its pending calls with the message as
   the reason, and that turn continues. Every decision, automatic or not, is kept in `tool_approvals` and shown on the
   reply's steps.
-- **Users**: login is a name only, with no password or authentication. `POST /api/login` finds the user
-  (case-insensitively) or creates them, plus their single chat. The browser remembers the name in `localStorage` and
-  logs in again when `/` opens. A chat's messages are authored by its owner (`chats.user_id`). Chats from before owners
-  existed are adopted by the oldest user at startup.
-- **Live updates**: `GET /api/chats/:id/events` is an SSE stream of "changed" pings from an in-process hub. The page
-  refetches messages and active turns on each ping and renders "Thinking…" and failure rows.
+- **Users** (`internal/auth`, `server/auth.go`):
+  - Users sign in with a name (case-insensitive) and a password, hashed with PBKDF2-SHA256 (stdlib `crypto/pbkdf2`).
+  - `POST /api/login` only signs in: an unknown name is "wrong name or password". `POST /api/signup` creates the user
+    and their single chat. Only the first user can sign up, unless `auth.allow_signup` is set. `GET /api/signup`
+    says whether sign-ups are open and whether there are no users yet, so the page shows "Create an account" only
+    when it would work, and opens on it for a new instance.
+  - Sign-in creates a `sessions` row, keyed by the SHA-256 of a random token, and sets that token as the `ave_session`
+    cookie for 30 days. The cookie is HttpOnly and `SameSite=Strict`, on `/api`, and Secure behind TLS or
+    `X-Forwarded-Proto: https`.
+  - `GET /api/me` is the signed-in user and their chat; `POST /api/logout` ends the session.
+  - Every route but `/health`, `/login` and `/logout` needs a session (`requireUser`). Routes under
+    `/api/chats/:id` also need the chat to be the caller's (`requireChat`); other users' chats are 404s.
+  - `http.CrossOriginProtection` refuses cross-site state-changing requests, so other sites can't act through the
+    user's browser.
+  - A chat's messages are authored by its owner (`chats.user_id`).
+- **Live updates**: `GET /api/chats/:id/events` is an SSE stream of "changed" pings from an in-process hub. On each
+  ping the page refetches messages, turns and wakeups (`app:chat`). The chat, catalog, settings and rules are loaded
+  by the chat's layout (`app:chat-settings`), and refetched only when the user changes them. It renders "Thinking…"
+  and failure rows.
   The page only streams while visible, so a chat's subscribers are the people looking at it.
 - **Push notifications** (`internal/push`): Web Push (VAPID, `webpush-go`), so one implementation covers Android, iOS
   (only for web apps installed to the Home Screen) and desktop browsers.
   - The turn runner notifies when a turn replies, fails, awaits approval or asks a question (`ask_user`), unless the chat has event stream subscribers
     (`Hub.Watched`). Someone looking at the chat on any device silences it on all of them. Approval notifications name
     the tools but not their arguments, since they show on lock screens.
-  - `push_subscriptions` has a row per device (keyed by endpoint), owned by a user. Rows the push service answers 404 or
+  - `push_subscriptions` has a row per device (keyed by endpoint), owned by the session it was turned on in. Signing out
+    deletes it, and it stops working when the session expires, so a signed-out device doesn't show replies. Rows the push service answers 404 or
     410 for are deleted, unless they are under a minute old: FCM sometimes says so about a subscription's first seconds,
     so those are retried and kept. Endpoints must belong to a known push service (`push.ValidateSubscription`), because the server
     makes requests to them.
   - The VAPID key pair is generated on first start and kept in `push_keys`. Subscriptions are bound to it, so if the
     database is recreated, a device subscribes again the next time it opens a chat.
   - The browser's own subscription is what says notifications are on for a device (`src/lib/push.ts`). Opening a chat
-    registers it again for the chat's owner, which also covers switching users.
+    registers it again for the signed-in user, which also covers signing in again and switching users.
   - Encryption is the browsers' standard, RFC 8291: ECDH on P-256 and a 16 byte secret, through HKDF-SHA-256, to
     AES-128-GCM. Browsers support nothing else yet; a post-quantum replacement is an early IETF draft
     (`draft-thomson-webpush-hpke`). ECDH alone would fall to a quantum computer, but the secret is mixed in too, and only

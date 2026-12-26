@@ -221,24 +221,14 @@ func TestCatalogSettings(t *testing.T) {
 		Efforts:       []string{"low", "high"},
 		DefaultEffort: "low",
 	}
-	if c.EffortSetting() != "models.claude-cli.effort.selected" || c.SelectedModel("opus-5-6") != "claude-cli/opus-5-6" {
-		t.Fatalf("unexpected keys: %s %s", c.EffortSetting(), c.SelectedModel("opus-5-6"))
+	if c.EffortSetting() != "models.claude-cli.effort.selected" {
+		t.Fatalf("unexpected effort key: %s", c.EffortSetting())
 	}
-	for _, ok := range [][2]string{{agent.ModelSetting, "claude-cli/opus-5-6"}, {"models.claude-cli.effort.selected", "high"}} {
-		if err := c.ValidateSetting(ok[0], ok[1]); err != nil {
-			t.Fatalf("%v should be valid: %v", ok, err)
-		}
+	if err := c.ValidateEffort("high"); err != nil {
+		t.Fatalf("high should be valid: %v", err)
 	}
-	for _, bad := range [][2]string{
-		{agent.ModelSetting, "opus-5-6"},
-		{agent.ModelSetting, "claude/opus-5-6"},
-		{agent.ModelSetting, "claude-cli/gpt-5"},
-		{"models.claude-cli.effort.selected", "huge"},
-		{"theme", "dark"},
-	} {
-		if err := c.ValidateSetting(bad[0], bad[1]); err == nil {
-			t.Fatalf("%v should be rejected", bad)
-		}
+	if err := c.ValidateEffort("huge"); err == nil {
+		t.Fatal("huge should be rejected")
 	}
 }
 

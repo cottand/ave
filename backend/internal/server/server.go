@@ -2,7 +2,6 @@ package server
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -20,7 +19,6 @@ import (
 	"github.com/cottand/ave/internal/turns"
 	"github.com/cottand/ave/web"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 const (
@@ -29,10 +27,8 @@ const (
 )
 
 type Options struct {
-	Dev   bool
-	Store *store.Store
-	// User authors every message sent through the API until there are accounts.
-	User   domain.User
+	Dev    bool
+	Store  *store.Store
 	Turns  *turns.Runner
 	Hub    *turns.Hub
 	Agents *agent.Registry
@@ -41,6 +37,8 @@ type Options struct {
 	Lease   *browser.Lease
 	// PushPublicKey is the VAPID key browsers subscribe with.
 	PushPublicKey string
+	// AllowSignup lets anyone sign up; otherwise only the first user can.
+	AllowSignup bool
 }
 
 func init() {
@@ -54,63 +52,86 @@ func New(opts Options) *gin.Engine {
 	}
 
 	r := gin.New()
-	r.Use(gin.Logger(), gin.Recovery())
+	r.Use(gin.Logger(), gin.Recovery(), crossOrigin())
 
 	h := &handlers{
 		dev: opts.Dev, store: opts.Store, turns: opts.Turns, hub: opts.Hub, agents: opts.Agents,
-		sandbox: opts.Sandbox, lease: opts.Lease, browserPort: browser.StreamPort,
+		sandbox: opts.Sandbox, lease: opts.Lease, browserPort: browser.StreamPort, allowSignup: opts.AllowSignup,
 		pushPublicKey: opts.PushPublicKey,
 	}
-
-	api := r.Group("/api")
-	api.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "ok"})
-	})
-	api.GET("/agent", func(c *gin.Context) {
-		out := agentJSON{
-			DefaultKind:  opts.Agents.Default().Info().Kind,
-			ModelSetting: agent.ModelSetting,
-			ModeSetting:  guard.ModeSetting,
-			Modes:        guard.Modes,
-			DefaultMode:  guard.DefaultMode,
-			Browser:      opts.Sandbox != nil,
-		}
-		for _, a := range opts.Agents.All() {
-			out.Kinds = append(out.Kinds, kindJSON{Catalog: a.Catalog(), EffortSetting: a.Catalog().EffortSetting()})
-		}
-		c.JSON(http.StatusOK, out)
-	})
-	api.POST("/login", h.login)
-	api.GET("/push/key", h.pushKey)
-	api.DELETE("/push/subscriptions", h.deletePushSubscription)
-	api.PUT("/chats/:id/push/subscriptions", h.savePushSubscription)
-	api.GET("/chats", h.listChats)
-	api.GET("/chats/:id", h.getChat)
-	api.GET("/chats/:id/messages", h.chatMessages)
-	api.POST("/chats/:id/messages", h.sendMessage)
-	api.GET("/chats/:id/turns", h.activeTurns)
-	api.GET("/chats/:id/settings", h.chatSettings)
-	api.POST("/chats/:id/approvals/:approvalId", h.answerApproval)
-	api.GET("/chats/:id/rules", h.chatRules)
-	api.DELETE("/chats/:id/rules", h.deleteRule)
-	api.PUT("/chats/:id/settings", h.setChatSettings)
-	api.POST("/chats/:id/turns/:turnId/retry", h.retryTurn)
-	api.GET("/chats/:id/events", h.events)
-	api.GET("/chats/:id/browser/stream", h.browserStream)
-	api.GET("/chats/:id/wakeups", h.chatWakeups)
-	api.GET("/chats/:id/turns/:turnId/files/:callId", h.sharedFile)
-	api.GET("/chats/:id/memory", h.chatMemory)
-	api.POST("/chats/:id/memory", h.addMemory)
-	api.PUT("/chats/:id/memory/:memoryId", h.updateMemory)
-	api.DELETE("/chats/:id/memory/:memoryId", h.deleteMemory)
-	api.PATCH("/chats/:id/wakeups/:wakeupId", h.updateWakeup)
-	api.GET("/chats/:id/turns/:turnId/screenshots/:callId", h.screenshot)
+	h.routes(r)
 
 	if assets := web.FS(); assets != nil {
 		r.NoRoute(spaHandler(assets))
 	}
 
 	return r
+}
+
+func (h *handlers) routes(r *gin.Engine) {
+	api := r.Group("/api")
+	api.GET("/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "ok"})
+	})
+	api.POST("/login", h.login)
+	api.GET("/signup", h.signupStatus)
+	api.POST("/signup", h.signup)
+	api.POST("/logout", h.logout)
+	api.GET("/oauth/callback", h.oauthCallback)
+
+	signedIn := api.Group("", h.requireUser)
+	signedIn.GET("/me", h.me)
+	signedIn.GET("/agent", h.agentInfo)
+	signedIn.GET("/push/key", h.pushKey)
+	signedIn.PUT("/push/subscriptions", h.savePushSubscription)
+	signedIn.DELETE("/push/subscriptions", h.deletePushSubscription)
+
+	chat := signedIn.Group("/chats/:id", h.requireChat)
+	chat.GET("", h.getChat)
+	chat.GET("/messages", h.chatMessages)
+	chat.POST("/messages", h.sendMessage)
+	chat.GET("/turns", h.activeTurns)
+	chat.GET("/settings", h.chatSettings)
+	chat.POST("/approvals/:approvalId", h.answerApproval)
+	chat.GET("/rules", h.chatRules)
+	chat.DELETE("/rules", h.deleteRule)
+	chat.PUT("/settings", h.setChatSettings)
+	chat.POST("/turns/:turnId/retry", h.retryTurn)
+	chat.GET("/events", h.events)
+	chat.GET("/browser/stream", h.browserStream)
+	chat.GET("/wakeups", h.chatWakeups)
+	chat.GET("/turns/:turnId/files/:callId", h.sharedFile)
+	chat.GET("/secrets", h.chatSecrets)
+	chat.POST("/secrets", h.addSecret)
+	chat.DELETE("/secrets/:secretId", h.deleteSecret)
+	chat.GET("/mcp", h.chatMCPServers)
+	chat.POST("/mcp", h.addMCPServer)
+	chat.PUT("/mcp/:mcpId", h.updateMCPServer)
+	chat.DELETE("/mcp/:mcpId", h.deleteMCPServer)
+	chat.POST("/mcp/:mcpId/test", h.testMCPServer)
+	chat.POST("/mcp/:mcpId/oauth", h.startMCPOAuth)
+	chat.DELETE("/mcp/:mcpId/oauth", h.signOutMCP)
+	chat.GET("/memory", h.chatMemory)
+	chat.POST("/memory", h.addMemory)
+	chat.PUT("/memory/:memoryId", h.updateMemory)
+	chat.DELETE("/memory/:memoryId", h.deleteMemory)
+	chat.PATCH("/wakeups/:wakeupId", h.updateWakeup)
+	chat.GET("/turns/:turnId/screenshots/:callId", h.screenshot)
+}
+
+func (h *handlers) agentInfo(c *gin.Context) {
+	out := agentJSON{
+		DefaultKind:  h.agents.Default().Info().Kind,
+		ModelSetting: agent.ModelSetting,
+		ModeSetting:  guard.ModeSetting,
+		Modes:        guard.Modes,
+		DefaultMode:  guard.DefaultMode,
+		Browser:      h.sandbox != nil,
+	}
+	for _, a := range h.agents.All() {
+		out.Kinds = append(out.Kinds, kindJSON{Catalog: a.Catalog(), EffortSetting: a.Catalog().EffortSetting()})
+	}
+	c.JSON(http.StatusOK, out)
 }
 
 type handlers struct {
@@ -123,6 +144,7 @@ type handlers struct {
 	lease   *browser.Lease
 	// browserPort is agent-browser's stream port inside the sandbox.
 	browserPort   int
+	allowSignup   bool
 	pushPublicKey string
 }
 
@@ -143,11 +165,6 @@ type agentJSON struct {
 type kindJSON struct {
 	agent.Catalog
 	EffortSetting string `json:"effortSetting"`
-}
-
-type chatJSON struct {
-	ID        string    `json:"id"`
-	CreatedAt time.Time `json:"createdAt"`
 }
 
 type authorJSON struct {
@@ -200,33 +217,16 @@ type ruleJSON struct {
 	Arguments string `json:"arguments"`
 }
 
-func (h *handlers) listChats(c *gin.Context) {
-	chats, err := h.store.ListChats(c)
-	if err != nil {
-		internalError(c, err)
-		return
-	}
-
-	out := make([]chatJSON, len(chats))
-	for i, chat := range chats {
-		out[i] = chatJSON{ID: chat.ID, CreatedAt: chat.CreatedAt}
-	}
-	c.JSON(http.StatusOK, out)
-}
-
 func (h *handlers) chatMessages(c *gin.Context) {
 	chatID := c.Param("id")
-	if !h.chatExists(c, chatID) {
-		return
-	}
 
-	msgs, err := h.store.ChatMessages(c, chatID)
+	msgs, err := h.store.ChatMessages(c.Request.Context(), chatID)
 	if err != nil {
 		internalError(c, err)
 		return
 	}
 
-	summaries, err := h.store.ChatSummaries(c, chatID)
+	summaries, err := h.store.ChatSummaries(c.Request.Context(), chatID)
 	if err != nil {
 		internalError(c, err)
 		return
@@ -253,61 +253,14 @@ func toSummaryJSON(s domain.ChatSummary) messageJSON {
 	return messageJSON{ID: s.ID, Kind: "summary", Timestamp: s.CreatedAt, Text: s.Text, Citations: []domain.Citation{}, Steps: []domain.Step{}}
 }
 
-type loginRequest struct {
-	Name string `json:"name"`
-}
-
-type loginJSON struct {
-	User   authorJSON `json:"user"`
-	ChatID string     `json:"chatId"`
-}
-
-// login finds or creates the user by name, and their chat. There are no
-// passwords yet: a name is all it takes.
-func (h *handlers) login(c *gin.Context) {
-	var req loginRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
-		return
-	}
-	user, chat, err := h.store.Login(c, req.Name)
-	if errors.Is(err, store.ErrInvalidName) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	} else if err != nil {
-		internalError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, loginJSON{User: authorJSON{ID: user.ID, Name: user.Name}, ChatID: chat.ID})
-}
-
 type chatDetailJSON struct {
 	ID   string      `json:"id"`
 	User *authorJSON `json:"user"`
 }
 
 func (h *handlers) getChat(c *gin.Context) {
-	chatID := c.Param("id")
-	if !h.chatExists(c, chatID) {
-		return
-	}
-	out := chatDetailJSON{ID: chatID}
-	if owner, err := h.owner(c, chatID); err == nil {
-		out.User = &authorJSON{ID: owner.ID, Name: owner.Name}
-	}
-	c.JSON(http.StatusOK, out)
-}
-
-// owner is the user a chat's messages are sent as.
-func (h *handlers) owner(c *gin.Context, chatID string) (domain.User, error) {
-	chat, err := h.store.GetChat(c, chatID)
-	if err != nil {
-		return domain.User{}, err
-	}
-	if chat.UserID == "" {
-		return domain.User{}, fmt.Errorf("chat %s has no owner", chatID)
-	}
-	return h.store.GetUser(c, chat.UserID)
+	user := currentUser(c)
+	c.JSON(http.StatusOK, chatDetailJSON{ID: c.Param("id"), User: &authorJSON{ID: user.ID, Name: user.Name}})
 }
 
 type sendMessageRequest struct {
@@ -331,10 +284,6 @@ func (h *handlers) sendMessage(c *gin.Context) {
 		return
 	}
 
-	if !h.chatExists(c, chatID) {
-		return
-	}
-
 	kind, model, qualified := agent.ParseSelectedModel(req.Model)
 	if !qualified {
 		kind, model = "", req.Model
@@ -345,19 +294,14 @@ func (h *handlers) sendMessage(c *gin.Context) {
 		return
 	}
 
-	owner, err := h.owner(c, chatID)
-	if err != nil {
-		internalError(c, err)
-		return
-	}
-	msg, err := h.store.AddUserMessage(c, chatID, owner, text, store.Choice{Kind: choice.Kind, Model: choice.Model, Effort: choice.Effort})
+	msg, err := h.store.AddUserMessage(c.Request.Context(), chatID, currentUser(c), text, choice)
 	if err != nil {
 		internalError(c, err)
 		return
 	}
 	// A message sent while the agent waits for approval denies the pending
 	// calls and continues that turn.
-	if _, err := h.store.ContinueAwaiting(c, chatID, msg.ID, text); err != nil {
+	if _, err := h.store.ContinueAwaiting(c.Request.Context(), chatID, msg.ID, text); err != nil {
 		internalError(c, err)
 		return
 	}
@@ -368,16 +312,13 @@ func (h *handlers) sendMessage(c *gin.Context) {
 
 func (h *handlers) activeTurns(c *gin.Context) {
 	chatID := c.Param("id")
-	if !h.chatExists(c, chatID) {
-		return
-	}
 
-	ts, err := h.store.ActiveTurns(c, chatID)
+	ts, err := h.store.ActiveTurns(c.Request.Context(), chatID)
 	if err != nil {
 		internalError(c, err)
 		return
 	}
-	pending, err := h.store.PendingApprovals(c, chatID)
+	pending, err := h.store.PendingApprovals(c.Request.Context(), chatID)
 	if err != nil {
 		internalError(c, err)
 		return
@@ -398,10 +339,7 @@ func (h *handlers) activeTurns(c *gin.Context) {
 
 func (h *handlers) chatSettings(c *gin.Context) {
 	chatID := c.Param("id")
-	if !h.chatExists(c, chatID) {
-		return
-	}
-	settings, err := h.store.ChatSettings(c, chatID)
+	settings, err := h.store.ChatSettings(c.Request.Context(), chatID)
 	if err != nil {
 		internalError(c, err)
 		return
@@ -423,10 +361,7 @@ func (h *handlers) setChatSettings(c *gin.Context) {
 			return
 		}
 	}
-	if !h.chatExists(c, chatID) {
-		return
-	}
-	if err := h.store.SetChatSettings(c, chatID, req); err != nil {
+	if err := h.store.SetChatSettings(c.Request.Context(), chatID, req); err != nil {
 		internalError(c, err)
 		return
 	}
@@ -448,7 +383,7 @@ func (h *handlers) answerApproval(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": `decision must be "allow" or "deny"`})
 		return
 	}
-	a, err := h.store.GetApproval(c, chatID, c.Param("approvalId"))
+	a, err := h.store.GetApproval(c.Request.Context(), chatID, c.Param("approvalId"))
 	if errors.Is(err, store.ErrApprovalNotPending) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "approval not found"})
 		return
@@ -468,13 +403,13 @@ func (h *handlers) answerApproval(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": `remember must be "none", "tool" or "exact"`})
 			return
 		}
-		if err := h.store.AddRule(c, rule); err != nil {
+		if err := h.store.AddRule(c.Request.Context(), rule); err != nil {
 			internalError(c, err)
 			return
 		}
 	}
 
-	_, ready, err := h.store.DecideApproval(c, chatID, a.ID, allow, strings.TrimSpace(req.Message))
+	_, ready, err := h.store.DecideApproval(c.Request.Context(), chatID, a.ID, allow, strings.TrimSpace(req.Message))
 	if errors.Is(err, store.ErrApprovalNotPending) {
 		c.JSON(http.StatusConflict, gin.H{"error": "approval is no longer pending"})
 		return
@@ -491,7 +426,7 @@ func (h *handlers) answerApproval(c *gin.Context) {
 
 func (h *handlers) chatRules(c *gin.Context) {
 	chatID := c.Param("id")
-	rules, err := h.store.ChatRules(c, chatID)
+	rules, err := h.store.ChatRules(c.Request.Context(), chatID)
 	if err != nil {
 		internalError(c, err)
 		return
@@ -509,7 +444,7 @@ func (h *handlers) deleteRule(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "body must name a tool"})
 		return
 	}
-	if err := h.store.DeleteRule(c, c.Param("id"), req.Tool, req.Arguments); err != nil {
+	if err := h.store.DeleteRule(c.Request.Context(), c.Param("id"), req.Tool, req.Arguments); err != nil {
 		internalError(c, err)
 		return
 	}
@@ -518,7 +453,7 @@ func (h *handlers) deleteRule(c *gin.Context) {
 
 func (h *handlers) retryTurn(c *gin.Context) {
 	chatID := c.Param("id")
-	err := h.store.RetryTurn(c, chatID, c.Param("turnId"))
+	err := h.store.RetryTurn(c.Request.Context(), chatID, c.Param("turnId"))
 	switch {
 	case errors.Is(err, store.ErrTurnNotRetryable):
 		c.JSON(http.StatusConflict, gin.H{"error": "turn cannot be retried"})
@@ -536,9 +471,6 @@ func (h *handlers) retryTurn(c *gin.Context) {
 // change, and a "ping" every sseHeartbeat.
 func (h *handlers) events(c *gin.Context) {
 	chatID := c.Param("id")
-	if !h.chatExists(c, chatID) {
-		return
-	}
 
 	changes, unsubscribe := h.hub.Subscribe(chatID)
 	defer unsubscribe()
@@ -564,20 +496,6 @@ func (h *handlers) events(c *gin.Context) {
 		}
 		c.Writer.Flush()
 	}
-}
-
-// chatExists writes an error response and returns false if the chat cannot be found.
-func (h *handlers) chatExists(c *gin.Context, chatID string) bool {
-	_, err := h.store.GetChat(c, chatID)
-	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound):
-		c.JSON(http.StatusNotFound, gin.H{"error": "chat not found"})
-		return false
-	case err != nil:
-		internalError(c, err)
-		return false
-	}
-	return true
 }
 
 func toMessageJSON(m store.Message) messageJSON {

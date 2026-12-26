@@ -4,13 +4,11 @@ package sources
 import (
 	"regexp"
 	"strings"
+
+	"github.com/cottand/ave/internal/domain"
 )
 
-type Citation struct {
-	URL       string `json:"url"`
-	Title     string `json:"title"`
-	CitedText string `json:"citedText"`
-}
+type Citation = domain.Citation
 
 var (
 	markdownLink   = regexp.MustCompile(`\[([^\]]+)\]\((https?://[^)\s]+)\)`)

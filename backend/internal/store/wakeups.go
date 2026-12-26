@@ -118,7 +118,7 @@ func (s *Store) DueWakeups(ctx context.Context, now time.Time) ([]domain.ChatWak
 // match after now, so runs missed while ave was down fire once. A wakeup
 // whose last message no turn has claimed yet skips this run rather than
 // piling up. fired reports whether a message was posted.
-func (s *Store) FireWakeup(ctx context.Context, wakeupID string, now time.Time, choice Choice) (fired bool, err error) {
+func (s *Store) FireWakeup(ctx context.Context, wakeupID string, now time.Time, choice domain.Choice) (fired bool, err error) {
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var w domain.ChatWakeup
 		err := tx.Where("id = ? AND mode IN ? AND next_run_at <= ?", wakeupID, activeModes, now).First(&w).Error

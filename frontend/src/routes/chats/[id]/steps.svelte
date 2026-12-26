@@ -11,6 +11,7 @@
 	import ListChecksIcon from '@lucide/svelte/icons/list-checks';
 	import MessageCircleQuestionIcon from '@lucide/svelte/icons/message-circle-question-mark';
 	import PaperclipIcon from '@lucide/svelte/icons/paperclip';
+	import PlugIcon from '@lucide/svelte/icons/plug';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import TextSearchIcon from '@lucide/svelte/icons/text-search';
 	import SearchIcon from '@lucide/svelte/icons/search';
@@ -119,6 +120,12 @@
 		return cron ? { cron, zone } : null;
 	}
 
+	// mcpTool splits an MCP tool's name, <server>__<tool>.
+	function mcpTool(name: string) {
+		const i = name.indexOf('__');
+		return i > 0 ? { server: name.slice(0, i), tool: name.slice(i + 2) } : null;
+	}
+
 	const imageFile = /\.(png|jpe?g|gif|webp|avif)$/i;
 
 	// attachment is what a step shows below it: a screenshot, or a shared file.
@@ -169,6 +176,8 @@
 					<ScrollTextIcon />
 				{:else if step.tool === 'chat_search'}
 					<TextSearchIcon />
+				{:else if mcpTool(step.tool)}
+					<PlugIcon />
 				{:else}
 					<WrenchIcon />
 				{/if}
@@ -215,6 +224,8 @@
 					{step.label.startsWith('usermsg_') || step.label.startsWith('botmsg_') || step.label.startsWith('call_') || step.label.startsWith('summary_')
 						? 'Read back through the chat'
 						: `Searched the chat for “${step.label}”`}
+				{:else if mcpTool(step.tool)}
+					Used <code class="font-mono text-xs">{mcpTool(step.tool)?.tool}</code> on {mcpTool(step.tool)?.server}
 				{:else}
 					{step.tool}: {step.label}
 				{/if}

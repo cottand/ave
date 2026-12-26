@@ -18,6 +18,7 @@ with dots as underscores: `agent.claude.model` is `AVE_AGENT_CLAUDE_MODEL`.
 | --- | --- | --- |
 | `AVE_LISTEN_HOST` | `127.0.0.1` | Address the HTTP server listens on (the image uses `0.0.0.0`). |
 | `AVE_LISTEN_PORT` | `5955` | Port the HTTP server listens on. |
+| `AVE_AUTH_ALLOW_SIGNUP` | `false` | Lets anyone sign up with a new name; otherwise only the first user can. |
 | `AVE_DATABASE_PATH` | `ave.db` | SQLite database file, created on startup. |
 | `AVE_AGENT_DEFAULT_KIND` | first available | Agent kind for chats that haven't picked a model: `claude-cli`, `claude` or `fake`. |
 | `AVE_AGENT_FAKE_ENABLED` | `false` | Offers the echo agent, for development without credentials. |

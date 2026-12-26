@@ -43,10 +43,11 @@ func newDevice(t *testing.T) device {
 
 func (d device) subscription(endpoint, userID string) domain.PushSubscription {
 	return domain.PushSubscription{
-		Endpoint: endpoint,
-		UserID:   userID,
-		P256dh:   base64.RawURLEncoding.EncodeToString(d.key.PublicKey().Bytes()),
-		Auth:     base64.RawURLEncoding.EncodeToString(d.auth),
+		Endpoint:  endpoint,
+		UserID:    userID,
+		SessionID: "session of " + userID,
+		P256dh:    base64.RawURLEncoding.EncodeToString(d.key.PublicKey().Bytes()),
+		Auth:      base64.RawURLEncoding.EncodeToString(d.auth),
 	}
 }
 
@@ -119,15 +120,25 @@ func setup(t *testing.T, svc *service) (*Notifier, *store.Store, domain.Chat) {
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	_, chat, err := st.Login(t.Context(), "nico")
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, chat := signUp(t, st, "nico")
 	keys, err := EnsureKeys(t.Context(), st)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &Notifier{Store: st, Keys: keys, Subject: "https://example.com", Client: &http.Client{Transport: svc}}, st, chat
+}
+
+// signUp creates a user who is signed in for an hour.
+func signUp(t *testing.T, st *store.Store, name string) (domain.User, domain.Chat) {
+	t.Helper()
+	user, chat, err := st.CreateUser(t.Context(), name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession(t.Context(), user.ID, "session of "+user.ID, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	return user, chat
 }
 
 func save(t *testing.T, st *store.Store, subs ...domain.PushSubscription) {
@@ -142,10 +153,7 @@ func save(t *testing.T, st *store.Store, subs ...domain.PushSubscription) {
 func TestNotifiesOwnersDevices(t *testing.T) {
 	svc := &service{}
 	n, st, chat := setup(t, svc)
-	other, _, err := st.Login(t.Context(), "someone else")
-	if err != nil {
-		t.Fatal(err)
-	}
+	other, _ := signUp(t, st, "someone else")
 	android, iphone, theirs := newDevice(t), newDevice(t), newDevice(t)
 	save(t, st,
 		android.subscription("https://fcm.googleapis.com/fcm/send/android", chat.UserID),
@@ -220,7 +228,7 @@ func TestForgetsExpiredDevices(t *testing.T) {
 	n.Notify(chat.ID, Notification{Title: "Claude"})
 	n.Wait()
 
-	subs, err := st.ChatPushSubscriptions(context.Background(), chat.ID)
+	subs, err := st.ChatPushSubscriptions(context.Background(), chat.ID, time.Now())
 	if err != nil || len(subs) != 2 {
 		t.Fatalf("subscriptions = %v, %v, want all but the gone one", subs, err)
 	}
@@ -253,23 +261,47 @@ func TestKeepsNewDevicesThatLookGone(t *testing.T) {
 	if got := soon.decrypt(t, svc.got["/soon"]); got.Body != "hi" {
 		t.Errorf("the retry sent %+v", got)
 	}
-	if subs, err := st.ChatPushSubscriptions(t.Context(), chat.ID); err != nil || len(subs) != 2 {
+	if subs, err := st.ChatPushSubscriptions(t.Context(), chat.ID, time.Now()); err != nil || len(subs) != 2 {
 		t.Errorf("subscriptions = %v, %v, want both kept", subs, err)
+	}
+}
+
+func TestSignedOutDevicesGetNothing(t *testing.T) {
+	svc := &service{}
+	n, st, chat := setup(t, svc)
+	save(t, st, newDevice(t).subscription("https://web.push.apple.com/a", chat.UserID))
+
+	n.now = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	n.Notify(chat.ID, Notification{Title: "Claude"})
+	n.Wait()
+	if len(svc.got) != 0 {
+		t.Error("notified a device whose session expired")
+	}
+
+	n.now = nil
+	if err := st.DeleteSession(t.Context(), "session of "+chat.UserID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	// Signing in again must not bring back a device that signed out.
+	if err := st.CreateSession(t.Context(), chat.UserID, "session of "+chat.UserID, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	n.Notify(chat.ID, Notification{Title: "Claude"})
+	n.Wait()
+	if len(svc.got) != 0 {
+		t.Error("notified a device that signed out")
 	}
 }
 
 func TestDeviceMovesToNewUser(t *testing.T) {
 	_, st, chat := setup(t, &service{})
-	other, otherChat, err := st.Login(t.Context(), "someone else")
-	if err != nil {
-		t.Fatal(err)
-	}
+	other, otherChat := signUp(t, st, "someone else")
 	d := newDevice(t)
 	save(t, st, d.subscription("https://web.push.apple.com/a", chat.UserID), d.subscription("https://web.push.apple.com/a", other.ID))
-	if subs, _ := st.ChatPushSubscriptions(t.Context(), chat.ID); len(subs) != 0 {
+	if subs, _ := st.ChatPushSubscriptions(t.Context(), chat.ID, time.Now()); len(subs) != 0 {
 		t.Errorf("the previous user still has %d devices", len(subs))
 	}
-	if subs, _ := st.ChatPushSubscriptions(t.Context(), otherChat.ID); len(subs) != 1 {
+	if subs, _ := st.ChatPushSubscriptions(t.Context(), otherChat.ID, time.Now()); len(subs) != 1 {
 		t.Errorf("the new user has %d devices, want 1", len(subs))
 	}
 }

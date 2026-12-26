@@ -31,7 +31,7 @@ func TestSearchIndex(t *testing.T) {
 	st, chat := wakeupStore(t)
 	user, _ := st.GetUser(ctx, chat.UserID)
 	bot, _ := st.EnsureBot(ctx, "Bot")
-	if _, err := st.AddUserMessage(ctx, chat.ID, user, "what's the wifi password at the cabin?", Choice{}); err != nil {
+	if _, err := st.AddUserMessage(ctx, chat.ID, user, "what's the wifi password at the cabin?", domain.Choice{}); err != nil {
 		t.Fatal(err)
 	}
 	turn, err := st.ClaimTurn(ctx, chat.ID)

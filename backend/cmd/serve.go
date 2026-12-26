@@ -57,9 +57,6 @@ var serveCmd = &cobra.Command{
 		if err := st.Migrate(ctx); err != nil {
 			return fmt.Errorf("migrating database: %w", err)
 		}
-		if err := st.AdoptOrphanChats(ctx); err != nil {
-			return fmt.Errorf("adopting chats: %w", err)
-		}
 		slog.Info("database ready", "path", cfg.Database.Path)
 
 		hub := turns.NewHub()
@@ -116,6 +113,7 @@ var serveCmd = &cobra.Command{
 			Handler: server.New(server.Options{
 				Dev: dev, Store: st, Turns: runner, Hub: hub, Agents: agents, Sandbox: provider, Lease: lease,
 				PushPublicKey: pushKeys.Public,
+				AllowSignup:   cfg.Auth.AllowSignup,
 			}),
 			// Request contexts end on shutdown so long-lived event streams close.
 			BaseContext: func(net.Listener) context.Context { return ctx },
@@ -235,7 +233,7 @@ func newAgents(ctx context.Context, cfg config.Config, st *store.Store, provider
 		a, err := agent.New(ctx, agent.Options{
 			Info:          k.info,
 			Catalog:       k.catalog,
-			Approver:      &guard.Service{Store: st, Classifier: classifier},
+			Approver:      &turns.Approver{Store: st, Classifier: classifier},
 			Checkpoints:   st.Checkpoints(),
 			Model:         m,
 			Tools:         append(slices.Clone(ts.all), delegate),

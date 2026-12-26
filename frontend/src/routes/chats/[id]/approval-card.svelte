@@ -76,7 +76,7 @@
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
 			busy = false;
-			await invalidate('app:chat');
+			await Promise.all([invalidate('app:chat'), remember !== 'none' && invalidate('app:chat-settings')]);
 		}
 	}
 
@@ -200,6 +200,9 @@
 				: args.action === 'remove'
 					? 'Forget a memory?'
 					: 'Update a memory?'}
+		{:else if approval.tool.includes('__')}
+			Use <code class="font-mono text-xs">{approval.tool.slice(approval.tool.indexOf('__') + 2)}</code> on
+			{approval.tool.slice(0, approval.tool.indexOf('__'))}?
 		{:else if approval.tool === 'process' && args.action === 'kill'}
 			Stop background process <code class="font-mono text-xs">{args.id}</code>?
 		{:else}

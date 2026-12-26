@@ -3,10 +3,9 @@ package agent
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/cloudwego/eino/components/model"
-	"github.com/cottand/ave/internal/guard"
+	"github.com/cottand/ave/internal/domain"
 )
 
 // ModelChoice is a model the user can pick for a message.
@@ -42,34 +41,12 @@ func (c Catalog) EffortSetting() string {
 	return "models." + c.Kind + ".effort.selected"
 }
 
-// SelectedModel is the ModelSetting value for a model of this catalog.
-func (c Catalog) SelectedModel(id string) string {
-	return c.Kind + "/" + id
-}
-
-// ValidateSetting checks a chat setting the user may change.
-func (c Catalog) ValidateSetting(key, value string) error {
-	switch key {
-	case ModelSetting:
-		kind, id, ok := strings.Cut(value, "/")
-		if !ok || kind != c.Kind {
-			return fmt.Errorf("model must be one of %s's models, as %s/<id>", c.Kind, c.Kind)
-		}
-		_, err := c.Resolve(Choice{Model: id})
-		return err
-	case guard.ModeSetting:
-		if _, ok := guard.ParseMode(value); !ok {
-			return fmt.Errorf("unknown approval mode %q", value)
-		}
-		return nil
-	case c.EffortSetting():
-		if !slices.Contains(c.Efforts, value) {
-			return fmt.Errorf("unknown effort %q", value)
-		}
-		return nil
-	default:
-		return fmt.Errorf("unknown setting %q", key)
+// ValidateEffort checks an effort setting's value.
+func (c Catalog) ValidateEffort(value string) error {
+	if !slices.Contains(c.Efforts, value) {
+		return fmt.Errorf("unknown effort %q", value)
 	}
+	return nil
 }
 
 // ModelName is the name to call a catalog model with, or "" if it's unknown.
@@ -82,13 +59,7 @@ func (c Catalog) ModelName(id string) string {
 	return ""
 }
 
-// Choice is the model and effort a message asked for. Empty fields mean the
-// catalog's defaults.
-type Choice struct {
-	Kind   string
-	Model  string
-	Effort string
-}
+type Choice = domain.Choice
 
 // Resolve fills in defaults and rejects anything not in the catalog.
 func (c Catalog) Resolve(ch Choice) (Choice, error) {

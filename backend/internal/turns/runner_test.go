@@ -40,11 +40,7 @@ func setup(t *testing.T, fn reply) *fixture {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	chat, err := st.EnsureDefaultChat(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	user, err := st.EnsureDefaultUser(ctx)
+	user, chat, err := st.CreateUser(ctx, "user", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +78,7 @@ func (f *fixture) start(t *testing.T) {
 
 func (f *fixture) send(t *testing.T, text string) {
 	t.Helper()
-	if _, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, text, store.Choice{}); err != nil {
+	if _, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, text, domain.Choice{}); err != nil {
 		t.Fatal(err)
 	}
 	f.runner.Kick(f.chat.ID)
@@ -255,7 +251,7 @@ func TestStartRecoversTurns(t *testing.T) {
 
 func TestStartResumesUnansweredMessages(t *testing.T) {
 	f := setup(t, echo)
-	if _, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, "sent before restart", store.Choice{}); err != nil {
+	if _, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, "sent before restart", domain.Choice{}); err != nil {
 		t.Fatal(err)
 	}
 	f.start(t)
@@ -270,7 +266,7 @@ func TestStartResumesUnansweredMessages(t *testing.T) {
 func TestTurnUsesNewestMessagesChoice(t *testing.T) {
 	f := setup(t, echo)
 	ctx := t.Context()
-	for _, c := range []store.Choice{{Model: "sonnet-5-6", Effort: "low"}, {Model: "opus-5-6", Effort: "high"}} {
+	for _, c := range []domain.Choice{{Model: "sonnet-5-6", Effort: "low"}, {Model: "opus-5-6", Effort: "high"}} {
 		if _, err := f.st.AddUserMessage(ctx, f.chat.ID, f.user, "msg", c); err != nil {
 			t.Fatal(err)
 		}
@@ -301,8 +297,7 @@ func TestTurnUsesMessagesAgentKind(t *testing.T) {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	chat, _ := st.EnsureDefaultChat(ctx)
-	user, _ := st.EnsureDefaultUser(ctx)
+	user, chat, _ := st.CreateUser(ctx, "user", "")
 	bot, _ := st.EnsureBot(ctx, "Bot")
 
 	models := map[string]*fake.Scripted{}
@@ -332,7 +327,7 @@ func TestTurnUsesMessagesAgentKind(t *testing.T) {
 	}
 
 	send := func(kind string) string {
-		if _, err := st.AddUserMessage(ctx, chat.ID, user, "hi", store.Choice{Kind: kind, Model: "m"}); err != nil {
+		if _, err := st.AddUserMessage(ctx, chat.ID, user, "hi", domain.Choice{Kind: kind, Model: "m"}); err != nil {
 			t.Fatal(err)
 		}
 		r.Kick(chat.ID)

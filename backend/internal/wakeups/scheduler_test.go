@@ -26,7 +26,7 @@ func TestDueWakeupIsAnswered(t *testing.T) {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	_, chat, err := st.Login(ctx, "nico")
+	_, chat, err := st.CreateUser(ctx, "nico", "")
 	if err != nil {
 		t.Fatal(err)
 	}

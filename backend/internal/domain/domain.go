@@ -19,6 +19,8 @@ const (
 	MemoryIDName      = "memory"
 	FileIDName        = "file"
 	SummaryIDName     = "summary"
+	SecretIDName      = "secret"
+	MCPServerIDName   = "mcp"
 )
 
 type TurnStatus string
@@ -48,6 +50,18 @@ type Bot struct {
 type User struct {
 	ID   string `gorm:"primaryKey;size:64"`
 	Name string `gorm:"size:255;not null;uniqueIndex"`
+	// PasswordHash is an auth.HashPassword hash; empty matches no password.
+	PasswordHash string `gorm:"size:255;not null;default:''"`
+}
+
+// Session is a signed-in browser. Its ID is the hash of the token in the
+// browser's cookie.
+type Session struct {
+	ID        string `gorm:"primaryKey;size:64"`
+	UserID    string `gorm:"size:64;not null;index"`
+	User      User
+	CreatedAt time.Time
+	ExpiresAt time.Time `gorm:"not null;index"`
 }
 
 type UserMessage struct {
@@ -107,6 +121,20 @@ type Step struct {
 	// "denied"; ApprovalReason says why.
 	Approval       string `json:"approval,omitempty"`
 	ApprovalReason string `json:"approvalReason,omitempty"`
+}
+
+// Choice is the agent kind, model and effort a message asked for. Empty fields
+// mean the defaults.
+type Choice struct {
+	Kind   string
+	Model  string
+	Effort string
+}
+
+// Decision is the user's answer to a pending approval.
+type Decision struct {
+	Allow  bool
+	Reason string
 }
 
 type Citation struct {
@@ -314,8 +342,6 @@ type ChatSummary struct {
 }
 
 func (m *ChatSummary) BeforeCreate(*gorm.DB) error { setID(&m.ID, SummaryIDName); return nil }
-func (m *UserMemory) BeforeCreate(*gorm.DB) error  { setID(&m.ID, MemoryIDName); return nil }
-func (m *ChatFile) BeforeCreate(*gorm.DB) error    { setID(&m.ID, FileIDName); return nil }
 
 // PushSubscription is a device a user gets push notifications on, as its
 // browser's push service knows it.
@@ -323,6 +349,8 @@ type PushSubscription struct {
 	Endpoint string `gorm:"primaryKey;type:text"`
 	UserID   string `gorm:"size:64;not null;index"`
 	User     User
+	// SessionID is the sign-in it belongs to, and ends with.
+	SessionID string `gorm:"size:64;not null;index"`
 	// P256dh and Auth encrypt notifications so only the device can read them.
 	P256dh    string `gorm:"column:p256dh;size:128;not null"`
 	Auth      string `gorm:"size:64;not null"`
@@ -337,3 +365,95 @@ type PushKeys struct {
 	Public  string `gorm:"size:128;not null"`
 	Private string `gorm:"size:64;not null"`
 }
+
+// ChatSecret is a credential the user stored for a chat's connectors. The
+// agent never sees its value.
+type ChatSecret struct {
+	ID     string `gorm:"primaryKey;size:64"`
+	ChatID string `gorm:"size:64;not null;uniqueIndex:idx_chat_secrets_name,priority:1"`
+	Chat   Chat
+	Name   string `gorm:"size:255;not null;uniqueIndex:idx_chat_secrets_name,priority:2"`
+	// Value is stored in plain text for now.
+	Value     string `gorm:"type:text;not null"`
+	CreatedAt time.Time
+}
+
+type MCPTransport string
+
+const (
+	MCPStreamableHTTP MCPTransport = "streamable_http"
+	MCPSSE            MCPTransport = "sse"
+)
+
+// ChatMCPServer is a remote MCP server whose tools the agent gets in a chat.
+type ChatMCPServer struct {
+	ID     string `gorm:"primaryKey;size:64"`
+	ChatID string `gorm:"size:64;not null;uniqueIndex:idx_chat_mcp_servers_name,priority:1"`
+	Chat   Chat
+	// Name prefixes its tools, as <name>__<tool>.
+	Name      string       `gorm:"size:16;not null;uniqueIndex:idx_chat_mcp_servers_name,priority:2"`
+	URL       string       `gorm:"type:text;not null"`
+	Transport MCPTransport `gorm:"size:32;not null"`
+	// Headers are sent as they are; credentials go in the secret instead.
+	Headers map[string]string `gorm:"type:text;serializer:json"`
+	// AuthHeader carries the secret, as AuthPrefix followed by its value.
+	AuthHeader string  `gorm:"size:255;not null;default:'Authorization'"`
+	AuthPrefix string  `gorm:"size:255;not null;default:''"`
+	SecretID   *string `gorm:"size:64;index"`
+	// OAuth signs in to the server with OAuth (its state is a ChatMCPOAuth)
+	// instead of sending the secret in AuthHeader. OAuthClientID is a client
+	// the user registered with the server, with its client secret in SecretID;
+	// empty registers one dynamically. OAuthScopes are space-separated.
+	OAuth         bool   `gorm:"column:oauth;not null;default:false"`
+	OAuthClientID string `gorm:"column:oauth_client_id;size:255;not null;default:''"`
+	OAuthScopes   string `gorm:"column:oauth_scopes;size:1024;not null;default:''"`
+	// OAuthMetadataURL is the authorization server's metadata, for servers
+	// whose authorization server can't be discovered from their origin.
+	// OAuthAuthParams is a query string added to the authorization URL, e.g.
+	// access_type=offline for Google to give a refresh token.
+	OAuthMetadataURL string `gorm:"column:oauth_metadata_url;type:text;not null;default:''"`
+	OAuthAuthParams  string `gorm:"column:oauth_auth_params;type:text;not null;default:''"`
+	Enabled          bool   `gorm:"not null;default:true"`
+	// AllowedTools limits which of its tools the agent gets; empty is all.
+	AllowedTools []string `gorm:"type:text;serializer:json"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// ChatMCPOAuth is an OAuth MCP server's sign-in: the client ave uses, the
+// user's tokens, and a sign-in in progress. Like secrets, it is stored in
+// plain text for now and never returned by the API.
+type ChatMCPOAuth struct {
+	MCPServerID string `gorm:"primaryKey;size:64"`
+	ChatID      string `gorm:"size:64;not null;index"`
+	// ClientID and ClientSecret are the client ave signs in with, registered
+	// for RedirectURI.
+	ClientID     string `gorm:"size:255;not null;default:''"`
+	ClientSecret string `gorm:"type:text;not null;default:''"`
+	RedirectURI  string `gorm:"type:text;not null;default:''"`
+
+	AccessToken  string `gorm:"type:text;not null;default:''"`
+	TokenType    string `gorm:"size:32;not null;default:''"`
+	RefreshToken string `gorm:"type:text;not null;default:''"`
+	Scope        string `gorm:"type:text;not null;default:''"`
+	ExpiresAt    *time.Time
+
+	// State and CodeVerifier belong to a sign-in in progress, which the
+	// callback must complete before StateExpiresAt.
+	State          string `gorm:"size:128;not null;default:'';index"`
+	CodeVerifier   string `gorm:"size:255;not null;default:''"`
+	StateExpiresAt *time.Time
+	UpdatedAt      time.Time
+}
+
+func (ChatMCPOAuth) TableName() string { return "chat_mcp_oauth" }
+
+// SignedIn is whether the user has completed a sign-in.
+func (o ChatMCPOAuth) SignedIn() bool {
+	return o.AccessToken != "" || o.RefreshToken != ""
+}
+
+func (m *ChatSecret) BeforeCreate(*gorm.DB) error    { setID(&m.ID, SecretIDName); return nil }
+func (m *ChatMCPServer) BeforeCreate(*gorm.DB) error { setID(&m.ID, MCPServerIDName); return nil }
+func (m *UserMemory) BeforeCreate(*gorm.DB) error    { setID(&m.ID, MemoryIDName); return nil }
+func (m *ChatFile) BeforeCreate(*gorm.DB) error      { setID(&m.ID, FileIDName); return nil }

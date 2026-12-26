@@ -20,7 +20,7 @@ func wakeupStore(t *testing.T) (*Store, domain.Chat) {
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	_, chat, err := st.Login(t.Context(), "nico")
+	_, chat, err := st.CreateUser(t.Context(), "nico", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestPeriodicWakeup(t *testing.T) {
 	if err != nil || len(due) != 1 {
 		t.Fatalf("due = %v, %v", due, err)
 	}
-	fired, err := st.FireWakeup(ctx, w.ID, late, Choice{Kind: "fake", Model: "demo"})
+	fired, err := st.FireWakeup(ctx, w.ID, late, domain.Choice{Kind: "fake", Model: "demo"})
 	if err != nil || !fired {
 		t.Fatalf("fired = %v, %v", fired, err)
 	}
@@ -71,7 +71,7 @@ func TestPeriodicWakeup(t *testing.T) {
 
 	// The message is still unanswered next morning: that run is skipped.
 	next := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
-	if fired, err := st.FireWakeup(ctx, w.ID, next, Choice{}); err != nil || fired {
+	if fired, err := st.FireWakeup(ctx, w.ID, next, domain.Choice{}); err != nil || fired {
 		t.Fatalf("an unanswered wakeup should not pile up, fired = %v, %v", fired, err)
 	}
 	if msgs, _ := st.ChatMessages(ctx, chat.ID); len(msgs) != 1 {
@@ -86,7 +86,7 @@ func TestOneOffWakeup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fired, err := st.FireWakeup(ctx, w.ID, t0.Add(5*time.Minute), Choice{}); err != nil || !fired {
+	if fired, err := st.FireWakeup(ctx, w.ID, t0.Add(5*time.Minute), domain.Choice{}); err != nil || !fired {
 		t.Fatalf("fired = %v, %v", fired, err)
 	}
 	all, _ := st.ChatWakeups(ctx, chat.ID, true)

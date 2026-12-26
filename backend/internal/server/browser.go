@@ -46,9 +46,6 @@ type viewerMessage struct {
 // the browser while it holds control. Leaving releases control.
 func (h *handlers) browserStream(c *gin.Context) {
 	chatID := c.Param("id")
-	if !h.chatExists(c, chatID) {
-		return
-	}
 	if h.sandbox == nil || h.lease == nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "no sandbox is configured"})
 		return
@@ -185,7 +182,7 @@ func relayBrowser(ctx context.Context, viewer, up *websocket.Conn, inputs <-chan
 // screenshot serves the image a turn's tool call returned, e.g. a browser
 // screenshot, from the turn's stored messages.
 func (h *handlers) screenshot(c *gin.Context) {
-	turn, err := h.store.GetTurn(c, c.Param("turnId"))
+	turn, err := h.store.GetTurn(c.Request.Context(), c.Param("turnId"))
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && turn.ChatID != c.Param("id")):
 		c.JSON(http.StatusNotFound, gin.H{"error": "turn not found"})

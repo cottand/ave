@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/cottand/ave/internal/auth"
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/push"
 )
@@ -23,44 +24,42 @@ type pushSubscriptionRequest struct {
 	} `json:"keys"`
 }
 
-// savePushSubscription sends the chat owner's notifications to a device.
+// savePushSubscription sends the user's notifications to a device, until they
+// sign out on it.
 func (h *handlers) savePushSubscription(c *gin.Context) {
-	chatID := c.Param("id")
 	var req pushSubscriptionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
 		return
 	}
-	sub := domain.PushSubscription{Endpoint: req.Endpoint, P256dh: req.Keys.P256dh, Auth: req.Keys.Auth}
-	if err := push.ValidateSubscription(sub); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
-	if !h.chatExists(c, chatID) {
-		return
-	}
-	owner, err := h.owner(c, chatID)
+	token, err := c.Cookie(sessionCookie)
 	if err != nil {
 		internalError(c, err)
 		return
 	}
-	sub.UserID = owner.ID
-	if err := h.store.SavePushSubscription(c, sub); err != nil {
+	sub := domain.PushSubscription{
+		Endpoint: req.Endpoint, UserID: currentUser(c).ID, SessionID: auth.HashToken(token),
+		P256dh: req.Keys.P256dh, Auth: req.Keys.Auth,
+	}
+	if err := push.ValidateSubscription(sub); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := h.store.SavePushSubscription(c.Request.Context(), sub); err != nil {
 		internalError(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
 }
 
-// deletePushSubscription stops notifications to a device, whoever they were
-// for. Knowing the endpoint is enough: only the device has it.
+// deletePushSubscription stops the user's notifications to a device.
 func (h *handlers) deletePushSubscription(c *gin.Context) {
 	var req pushSubscriptionRequest
 	if err := c.ShouldBindJSON(&req); err != nil || req.Endpoint == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "body must have an endpoint"})
 		return
 	}
-	if err := h.store.DeletePushSubscription(c, req.Endpoint); err != nil {
+	if err := h.store.DeleteUserPushSubscription(c.Request.Context(), currentUser(c).ID, req.Endpoint); err != nil {
 		internalError(c, err)
 		return
 	}

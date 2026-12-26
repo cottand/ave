@@ -107,7 +107,7 @@ func (n *Notifier) Wait() {
 
 func (n *Notifier) send(ctx context.Context, chatID string, note Notification) {
 	log := slog.With("chat", chatID)
-	subs, err := n.Store.ChatPushSubscriptions(ctx, chatID)
+	subs, err := n.Store.ChatPushSubscriptions(ctx, chatID, n.time())
 	if err != nil {
 		log.Error("loading push subscriptions", "err", err)
 		return
@@ -140,11 +140,14 @@ func (n *Notifier) send(ctx context.Context, chatID string, note Notification) {
 
 // settling is whether a subscription is too new to believe that it is gone.
 func (n *Notifier) settling(sub domain.PushSubscription) bool {
-	now := time.Now
+	return n.time().Sub(sub.CreatedAt) < settling
+}
+
+func (n *Notifier) time() time.Time {
 	if n.now != nil {
-		now = n.now
+		return n.now()
 	}
-	return now().Sub(sub.CreatedAt) < settling
+	return time.Now()
 }
 
 // retry sends to a settling subscription until its push service knows it.

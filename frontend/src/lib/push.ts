@@ -28,23 +28,23 @@ function installed() {
 }
 
 // syncPush returns whether notifications are on here. If they are, it registers
-// the device for the chat's owner again, since the user may have switched or
-// the server may have lost it.
-export async function syncPush(chatId: string): Promise<PushState> {
+// the device for the signed-in user again: signing out forgets it, and the server
+// may have lost it.
+export async function syncPush(): Promise<PushState> {
 	if (!supported()) return isIOS() && !installed() && isSecureContext ? 'needs-install' : 'unsupported';
 	if (Notification.permission === 'denied') return 'blocked';
 	const { pushManager } = await navigator.serviceWorker.ready;
 	if (Notification.permission !== 'granted' || !(await pushManager.getSubscription())) return 'off';
-	await subscribe(chatId);
+	await subscribe();
 	return 'on';
 }
 
 // enablePush must be called from a click: iOS only asks for permission then.
-export async function enablePush(chatId: string): Promise<PushState> {
+export async function enablePush(): Promise<PushState> {
 	const permission = await Notification.requestPermission();
 	if (permission !== 'granted') return permission === 'denied' ? 'blocked' : 'off';
 	try {
-		await subscribe(chatId);
+		await subscribe();
 	} catch (e) {
 		// Don't look enabled when the server doesn't know the device.
 		await (await subscription())?.unsubscribe();
@@ -62,13 +62,6 @@ export async function disablePush(): Promise<PushState> {
 	return 'off';
 }
 
-// detachPush stops the current user's notifications here but keeps them on for
-// whoever logs in next, whose chat registers the device again.
-export async function detachPush() {
-	const sub = await subscription();
-	if (sub) await forget(sub);
-}
-
 // clearNotifications dismisses the chat's notifications, once it is on screen.
 export async function clearNotifications(chatId: string) {
 	if (!supported()) return;
@@ -83,7 +76,7 @@ async function subscription() {
 	return (await registration?.pushManager.getSubscription()) ?? null;
 }
 
-async function subscribe(chatId: string) {
+async function subscribe() {
 	const { pushManager } = await navigator.serviceWorker.ready;
 	const { publicKey } = await getJSON<{ publicKey: string }>(fetch, '/api/push/key');
 	const key = decodeBase64Url(publicKey);
@@ -96,7 +89,7 @@ async function subscribe(chatId: string) {
 		sub = null;
 	}
 	sub ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-	await putJSON(`/api/chats/${chatId}/push/subscriptions`, sub);
+	await putJSON('/api/push/subscriptions', sub);
 }
 
 async function forget(sub: PushSubscription) {

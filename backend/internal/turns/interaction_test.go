@@ -32,7 +32,7 @@ func toolSetup(t *testing.T, fn reply) *fixture {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	user, chat, err := st.Login(ctx, "nico")
+	user, chat, err := st.CreateUser(ctx, "nico", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func toolSetup(t *testing.T, fn reply) *fixture {
 		Model:         model,
 		Tools:         []tool.BaseTool{memory, todo, tools.NewAskUser(st)},
 		MaxIterations: 5,
-		Approver:      &guard.Service{Store: st},
+		Approver:      &Approver{Store: st},
 		Checkpoints:   checkpoints,
 	})
 	if err != nil {

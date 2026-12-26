@@ -2,14 +2,19 @@
 	import AlarmClockIcon from '@lucide/svelte/icons/alarm-clock';
 	import AppWindowIcon from '@lucide/svelte/icons/app-window';
 	import BrainIcon from '@lucide/svelte/icons/brain';
+	import EllipsisVerticalIcon from '@lucide/svelte/icons/ellipsis-vertical';
+	import LogOutIcon from '@lucide/svelte/icons/log-out';
+	import * as DropdownMenu from '#lib/components/ui/dropdown-menu/index.js';
+	import PlugIcon from '@lucide/svelte/icons/plug';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import MessageCircleDashedIcon from '@lucide/svelte/icons/message-circle-dashed';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { goto, invalidate } from '$app/navigation';
-	import { forgetName } from '#lib/session.ts';
+	import { goto, invalidate, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
+	import { onMount } from 'svelte';
 	import XIcon from '@lucide/svelte/icons/x';
 	import {
 		del,
@@ -23,7 +28,7 @@
 		type Wakeup
 	} from '#lib/api.ts';
 	import { clock, relativeTime } from '#lib/clock.svelte.ts';
-	import { clearNotifications, detachPush } from '#lib/push.ts';
+	import { clearNotifications } from '#lib/push.ts';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
@@ -36,6 +41,7 @@
 	import Markdown from '#lib/components/markdown/markdown.svelte';
 	import Timestamp from '#lib/components/timestamp.svelte';
 	import ApprovalCard from './approval-card.svelte';
+	import ConnectionsPanel from './connections-panel.svelte';
 	import MemoryPanel from './memory-panel.svelte';
 	import Steps from './steps.svelte';
 	import TodoList from './todo-list.svelte';
@@ -111,23 +117,37 @@
 
 	let pushHint = $state('');
 
-	async function switchUser() {
-		await detachPush();
-		forgetName();
-		goto('/');
+	async function signOut() {
+		await post('/api/logout');
+		await goto('/');
 	}
 
 	async function removeRule(rule: Rule) {
 		try {
 			await del(`/api/chats/${chatId}/rules`, rule);
 		} finally {
-			await invalidate('app:chat');
+			await invalidate('app:chat-settings');
 		}
 	}
 
 	const wide = new MediaQuery('min-width: 1024px');
+	// Wider screens get the header buttons, and panels that slide in from the
+	// side; phones get a menu and panels from the bottom.
+	const desktop = new MediaQuery('min-width: 640px');
+	const panelDirection = $derived(desktop.current ? 'right' : 'bottom');
 	let browserOpen = $state(false);
 	let memoryOpen = $state(false);
+	let connectionsOpen = $state(false);
+	let mcpNotice = $state<{ server: string; error?: string } | null>(null);
+
+	// An MCP server's sign-in returns here, saying how it went.
+	onMount(() => {
+		const params = page.url.searchParams;
+		if (!params.has('mcp') && !params.has('mcp_error')) return;
+		mcpNotice = { server: params.get('mcp') ?? '', error: params.get('mcp_error') ?? undefined };
+		connectionsOpen = true;
+		replaceState(page.url.pathname, page.state);
+	});
 
 	// The live view opens when the agent starts using the browser.
 	const browserSteps = $derived(
@@ -200,30 +220,75 @@
 	<MessageScroller.Provider autoScroll defaultScrollPosition="end">
 		<div class="mx-auto flex h-dvh min-w-0 max-w-3xl flex-1 flex-col gap-4">
 			<div class="flex flex-col gap-1 px-4 pt-4 sm:px-8 sm:pt-8">
-				<div class="flex items-baseline justify-between gap-4">
-					<div class="text-xl font-semibold tracking-tight">ave</div>
+				<div class="flex items-center justify-between gap-4">
+					<div class="flex items-center gap-1">
+						<div class="sm:hidden">
+							<DropdownMenu.Root>
+								<DropdownMenu.Trigger>
+									{#snippet child({ props })}
+										<Button {...props} size="icon-sm" variant="ghost" aria-label="Menu" class="-ms-2">
+											<EllipsisVerticalIcon />
+										</Button>
+									{/snippet}
+								</DropdownMenu.Trigger>
+								<DropdownMenu.Content align="start" class="w-52">
+									<DropdownMenu.Item onSelect={() => (connectionsOpen = true)}>
+										<PlugIcon />
+										Connections
+									</DropdownMenu.Item>
+									<DropdownMenu.Item onSelect={() => (memoryOpen = true)}>
+										<BrainIcon />
+										Memory
+									</DropdownMenu.Item>
+									{#if data.catalog.browser}
+										<DropdownMenu.Item onSelect={() => (browserOpen = true)}>
+											<AppWindowIcon />
+											Browser
+										</DropdownMenu.Item>
+									{/if}
+									<DropdownMenu.Separator />
+									{#if data.chat.user}
+										<DropdownMenu.Label class="text-muted-foreground truncate font-normal">
+											Signed in as {data.chat.user.name}
+										</DropdownMenu.Label>
+									{/if}
+									<DropdownMenu.Item onSelect={signOut}>
+										<LogOutIcon />
+										Sign out
+									</DropdownMenu.Item>
+								</DropdownMenu.Content>
+							</DropdownMenu.Root>
+						</div>
+						<div class="text-xl font-semibold tracking-tight">ave</div>
+					</div>
 					<div class="flex items-center gap-3">
-						<Button size="xs" variant={memoryOpen ? 'secondary' : 'ghost'} onclick={() => (memoryOpen = true)}>
-							<BrainIcon />
-							Memory
-						</Button>
-						{#if data.catalog.browser}
-							<Button
-								size="xs"
-								variant={browserOpen ? 'secondary' : 'ghost'}
-								aria-pressed={browserOpen}
-								onclick={() => (browserOpen = !browserOpen)}
-							>
-								<AppWindowIcon />
-								Browser
+						<div class="hidden items-center gap-3 sm:flex">
+							<Button size="xs" variant={connectionsOpen ? 'secondary' : 'ghost'} onclick={() => (connectionsOpen = true)}>
+								<PlugIcon />
+								Connections
 							</Button>
-						{/if}
-						<PushToggle {chatId} bind:hint={pushHint} />
+							<Button size="xs" variant={memoryOpen ? 'secondary' : 'ghost'} onclick={() => (memoryOpen = true)}>
+								<BrainIcon />
+								Memory
+							</Button>
+							{#if data.catalog.browser}
+								<Button
+									size="xs"
+									variant={browserOpen ? 'secondary' : 'ghost'}
+									aria-pressed={browserOpen}
+									onclick={() => (browserOpen = !browserOpen)}
+								>
+									<AppWindowIcon />
+									Browser
+								</Button>
+							{/if}
+						</div>
+						<PushToggle bind:hint={pushHint} />
 						{#if data.chat.user}
-							<div class="text-muted-foreground text-xs">
+							<div class="text-muted-foreground hidden text-xs sm:block">
 								{data.chat.user.name} ·
-								<button type="button" class="hover:text-foreground underline underline-offset-4" onclick={switchUser}>
-									Switch user
+								<button type="button" class="hover:text-foreground underline underline-offset-4" onclick={signOut}>
+									Sign out
 								</button>
 							</div>
 						{/if}
@@ -434,8 +499,10 @@
 </div>
 
 {#if !wide.current && data.catalog.browser}
-	<Drawer.Root bind:open={browserOpen}>
-		<Drawer.Content class="h-[85dvh]">
+	<Drawer.Root bind:open={browserOpen} direction={panelDirection} shouldScaleBackground={!desktop.current}>
+		<Drawer.Content
+			class="h-[85dvh] data-[vaul-drawer-direction=right]:h-full data-[vaul-drawer-direction=right]:w-[90vw] data-[vaul-drawer-direction=right]:sm:max-w-none"
+		>
 			<Drawer.Header class="sr-only">
 				<Drawer.Title>Browser</Drawer.Title>
 			</Drawer.Header>
@@ -448,14 +515,31 @@
 	</Drawer.Root>
 {/if}
 
-<Drawer.Root bind:open={memoryOpen}>
-	<Drawer.Content class="max-h-[85dvh]">
+<Drawer.Root bind:open={memoryOpen} direction={panelDirection} shouldScaleBackground={!desktop.current}>
+	<Drawer.Content
+		class="max-h-[85dvh] data-[vaul-drawer-direction=right]:max-h-none data-[vaul-drawer-direction=right]:w-full data-[vaul-drawer-direction=right]:sm:max-w-lg"
+	>
 		<Drawer.Header>
 			<Drawer.Title>Memory</Drawer.Title>
 		</Drawer.Header>
 		<div class="mx-auto flex min-h-0 w-full max-w-2xl flex-col px-4 pb-6">
 			{#if memoryOpen}
 				<MemoryPanel {chatId} />
+			{/if}
+		</div>
+	</Drawer.Content>
+</Drawer.Root>
+
+<Drawer.Root bind:open={connectionsOpen} direction={panelDirection} shouldScaleBackground={!desktop.current}>
+	<Drawer.Content
+		class="max-h-[85dvh] data-[vaul-drawer-direction=right]:max-h-none data-[vaul-drawer-direction=right]:w-full data-[vaul-drawer-direction=right]:sm:max-w-lg"
+	>
+		<Drawer.Header>
+			<Drawer.Title>Connections</Drawer.Title>
+		</Drawer.Header>
+		<div class="mx-auto flex min-h-0 w-full max-w-2xl flex-col px-4 pb-6">
+			{#if connectionsOpen}
+				<ConnectionsPanel {chatId} notice={mcpNotice} />
 			{/if}
 		</div>
 	</Drawer.Content>

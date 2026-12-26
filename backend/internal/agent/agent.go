@@ -21,6 +21,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 	"github.com/cottand/ave/internal/agent/sources"
 	"github.com/cottand/ave/internal/agent/tools"
+	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
 )
 
@@ -45,6 +46,7 @@ type Options struct {
 }
 
 type Agent struct {
+	opts        Options
 	info        Info
 	catalog     Catalog
 	model       model.AgenticModel
@@ -80,7 +82,18 @@ func New(ctx context.Context, opts Options) (*Agent, error) {
 	if opts.Approver != nil && opts.Checkpoints == nil {
 		return nil, fmt.Errorf("an approver needs a checkpoint store")
 	}
-	return &Agent{info: opts.Info, catalog: opts.Catalog, model: opts.Model, agent: a, checkpoints: opts.Checkpoints}, nil
+	return &Agent{opts: opts, info: opts.Info, catalog: opts.Catalog, model: opts.Model, agent: a, checkpoints: opts.Checkpoints}, nil
+}
+
+// With is the agent with extra tools, e.g. a chat's MCP tools: Eino fixes an
+// agent's tools when it's built, so this builds a sibling sharing its model.
+func (a *Agent) With(ctx context.Context, extra []tool.BaseTool) (*Agent, error) {
+	if len(extra) == 0 {
+		return a, nil
+	}
+	opts := a.opts
+	opts.Tools = append(slices.Clone(opts.Tools), extra...)
+	return New(ctx, opts)
 }
 
 // wrapTool turns a failing call into a result the model can react to (fix a
@@ -183,11 +196,7 @@ func ChoiceFrom(ctx context.Context) Choice {
 type Citation = sources.Citation
 
 // Step is a tool call made while producing a reply.
-type Step struct {
-	CallID string `json:"callId"`
-	Tool   string `json:"tool"`
-	Label  string `json:"label"`
-}
+type Step = domain.Step
 
 type Usage struct {
 	InputTokens      int
