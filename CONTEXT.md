@@ -139,8 +139,24 @@
     - **Storage.** Tokens, the client and the sign-in in progress are in `chat_mcp_oauth`, in plain text like
       secrets and never returned by the API.
     - **Turns.** Each turn connects with a database-backed `TokenStore`, so refreshed tokens are kept. A server with
-      no usable sign-in is left out with "the user needs to sign in". Changing a server's URL, OAuth setting or
-      client ID signs it out.
+      no usable sign-in is left out with "the user needs to sign in". Changing a server's URL, OAuth setting,
+      client ID or metadata URL signs it out.
+    - **Per-server settings.** `oauth_metadata_url` names the authorization server's metadata, skipping discovery.
+      `oauth_auth_params` is a query string added to the authorization URL; it can't replace the flow's own
+      parameters (`tools.ReservedAuthParams`). Nothing is provider-specific in Go: presets fill these in.
+  - **Connector presets** (`routes/chats/[id]/connectors.ts`): "Add" first offers a preset, which fills in a server,
+    and the form shows only what that preset needs until "All settings" is opened. Secrets can be created inside
+    the server form.
+    - **Notion:** OAuth with dynamic client registration.
+    - **GitHub:** `https://api.githubcopilot.com/mcp/` with a personal access token as a bearer secret, since its
+      OAuth needs a pre-registered app.
+    - **Google:** one Workspace service per server (Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks), using
+      the scopes from Google's setup guide. The user brings a Web application client marked "Use this client for
+      an AI-powered agent", because Google has no dynamic client registration. The metadata URL is
+      `accounts.google.com`'s openid-configuration, because Google publishes discovery only at the path-aware URL,
+      which mcp-go doesn't try. The sign-in parameters are `access_type=offline&prompt=consent`, because Web
+      clients otherwise get no refresh token.
+    - **Custom:** the full form.
 - **Summaries** (`turns.Runner.summarize`): each turn records the size of its last model call (`context_tokens`).
   Before a fresh turn, if the previous turn reached `agent.summarize.threshold_tokens` (default 500k) or failed for
   being too long, the turn's model summarises everything but the last 3 turns, folding in the previous summary

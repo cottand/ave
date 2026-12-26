@@ -47,10 +47,12 @@ func TestConnectionsAPI(t *testing.T) {
 		t.Fatalf("defaults: %+v", created)
 	}
 	for name, bad := range map[string]map[string]any{
-		"bad name":      {"name": "Git Hub", "url": "https://x.example/mcp", "transport": "sse"},
-		"plain http":    {"name": "x", "url": "http://x.example/mcp", "transport": "sse"},
-		"bad transport": {"name": "x", "url": "https://x.example/mcp", "transport": "stdio"},
-		"other secret":  {"name": "x", "url": "https://x.example/mcp", "transport": "sse", "secretId": "secret_nope"},
+		"bad name":                   {"name": "Git Hub", "url": "https://x.example/mcp", "transport": "sse"},
+		"plain http":                 {"name": "x", "url": "http://x.example/mcp", "transport": "sse"},
+		"bad transport":              {"name": "x", "url": "https://x.example/mcp", "transport": "stdio"},
+		"other secret":               {"name": "x", "url": "https://x.example/mcp", "transport": "sse", "secretId": "secret_nope"},
+		"reserved sign-in parameter": {"name": "x", "url": "https://x.example/mcp", "transport": "sse", "oauth": true, "oauthAuthParams": "redirect_uri=https://evil.example"},
+		"plain http metadata":        {"name": "x", "url": "https://x.example/mcp", "transport": "sse", "oauth": true, "oauthMetadataUrl": "http://evil.example/meta"},
 	} {
 		if code, _ := do(http.MethodPost, base+"/mcp", bad); code != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", name, code)

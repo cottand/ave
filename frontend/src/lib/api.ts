@@ -133,6 +133,10 @@ export type MCPServer = {
 	oauth: boolean;
 	oauthClientId: string;
 	oauthScopes: string;
+	// oauthMetadataUrl names the authorization server when it can't be
+	// discovered; oauthAuthParams are added to its sign-in URL.
+	oauthMetadataUrl: string;
+	oauthAuthParams: string;
 	enabled: boolean;
 	allowedTools: string[];
 	signedIn: boolean;

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -85,6 +86,8 @@ type mcpJSON struct {
 	OAuth        bool                `json:"oauth"`
 	OAuthClient  string              `json:"oauthClientId"`
 	OAuthScopes  string              `json:"oauthScopes"`
+	OAuthMeta    string              `json:"oauthMetadataUrl"`
+	OAuthParams  string              `json:"oauthAuthParams"`
 	Enabled      bool                `json:"enabled"`
 	AllowedTools []string            `json:"allowedTools"`
 	// SignedIn is whether the user has signed in to an OAuth server; the
@@ -96,7 +99,8 @@ func toMCPJSON(m domain.ChatMCPServer, signedIn bool) mcpJSON {
 	return mcpJSON{
 		ID: m.ID, Name: m.Name, URL: m.URL, Transport: m.Transport, Headers: nonNilMap(m.Headers),
 		AuthHeader: m.AuthHeader, AuthPrefix: m.AuthPrefix, SecretID: m.SecretID,
-		OAuth: m.OAuth, OAuthClient: m.OAuthClientID, OAuthScopes: m.OAuthScopes, Enabled: m.Enabled,
+		OAuth: m.OAuth, OAuthClient: m.OAuthClientID, OAuthScopes: m.OAuthScopes,
+		OAuthMeta: m.OAuthMetadataURL, OAuthParams: m.OAuthAuthParams, Enabled: m.Enabled,
 		AllowedTools: nonNil(m.AllowedTools), SignedIn: m.OAuth && signedIn,
 	}
 }
@@ -143,6 +147,21 @@ func (h *handlers) bindMCP(c *gin.Context, chatID string) (domain.ChatMCPServer,
 	if req.Transport != domain.MCPStreamableHTTP && req.Transport != domain.MCPSSE {
 		return fail(`transport must be "streamable_http" or "sse"`)
 	}
+	if meta := strings.TrimSpace(req.OAuthMeta); meta != "" {
+		if mu, err := url.Parse(meta); err != nil || mu.Host == "" || (mu.Scheme != "https" && !(mu.Scheme == "http" && isLoopback(mu.Hostname()))) {
+			return fail("the authorization server metadata URL must be https (or http on localhost)")
+		}
+	}
+	req.OAuthParams = strings.TrimPrefix(strings.TrimSpace(req.OAuthParams), "?")
+	if params, err := url.ParseQuery(req.OAuthParams); err != nil {
+		return fail("sign-in parameters must be a query string, e.g. access_type=offline&prompt=consent")
+	} else {
+		for k := range params {
+			if slices.Contains(tools.ReservedAuthParams, k) {
+				return fail("sign-in parameters can't set " + k)
+			}
+		}
+	}
 	if req.SecretID != nil && *req.SecretID == "" {
 		req.SecretID = nil
 	}
@@ -155,7 +174,9 @@ func (h *handlers) bindMCP(c *gin.Context, chatID string) (domain.ChatMCPServer,
 		ChatID: chatID, Name: req.Name, URL: u.String(), Transport: req.Transport, Headers: req.Headers,
 		AuthHeader: cmp.Or(strings.TrimSpace(req.AuthHeader), "Authorization"), AuthPrefix: req.AuthPrefix,
 		SecretID: req.SecretID, OAuth: req.OAuth, OAuthClientID: strings.TrimSpace(req.OAuthClient),
-		OAuthScopes: strings.Join(strings.Fields(req.OAuthScopes), " "), Enabled: req.Enabled, AllowedTools: req.AllowedTools,
+		OAuthScopes:      strings.Join(strings.Fields(req.OAuthScopes), " "),
+		OAuthMetadataURL: strings.TrimSpace(req.OAuthMeta), OAuthAuthParams: req.OAuthParams,
+		Enabled: req.Enabled, AllowedTools: req.AllowedTools,
 	}, true
 }
 
@@ -184,7 +205,8 @@ func (h *handlers) updateMCPServer(c *gin.Context) {
 	}
 	m.ID, m.CreatedAt = existing.ID, existing.CreatedAt
 	// A sign-in is for one server and client: changing either signs out.
-	if existing.URL != m.URL || existing.OAuth != m.OAuth || existing.OAuthClientID != m.OAuthClientID {
+	if existing.URL != m.URL || existing.OAuth != m.OAuth || existing.OAuthClientID != m.OAuthClientID ||
+		existing.OAuthMetadataURL != m.OAuthMetadataURL {
 		if err := h.store.DeleteMCPOAuth(c.Request.Context(), chatID, m.ID); err != nil {
 			internalError(c, err)
 			return

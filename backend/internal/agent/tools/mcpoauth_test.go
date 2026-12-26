@@ -27,7 +27,7 @@ const redirectURI = "https://ave.example/api/oauth/callback"
 // registers clients dynamically and hands out a new access token per
 // refresh.
 type oauthMCP struct {
-	url string
+	url, base string
 
 	mu         sync.Mutex
 	registered []string
@@ -50,6 +50,14 @@ func newOAuthMCP(t *testing.T) *oauthMCP {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issuer": base, "authorization_endpoint": base + "/authorize", "token_endpoint": base + "/token",
 			"registration_endpoint": base + "/register", "response_types_supported": []string{"code"},
+		})
+	})
+	// A Google-style authorization server that can't be discovered from the
+	// MCP server's origin.
+	mux.HandleFunc("/elsewhere/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"issuer": base, "authorization_endpoint": base + "/o/oauth2/v2/auth", "token_endpoint": base + "/token",
+			"response_types_supported": []string{"code"},
 		})
 	})
 	mux.HandleFunc("/register", func(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +110,7 @@ func newOAuthMCP(t *testing.T) *oauthMCP {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	base = srv.URL
-	o.url = srv.URL + "/mcp"
+	o.base, o.url = srv.URL, srv.URL+"/mcp"
 	return o
 }
 
@@ -183,5 +191,37 @@ func TestMCPOAuth(t *testing.T) {
 	}
 	if len(fake.registered) != 2 {
 		t.Fatalf("a new redirect URI needs a new registration, got %v", fake.registered)
+	}
+}
+
+func TestMCPOAuthServerSettings(t *testing.T) {
+	st, chat, _, ctx := workspaceSetup(t)
+	fake := newOAuthMCP(t)
+	srv := domain.ChatMCPServer{
+		ChatID: chat.ID, Name: "gmail", URL: fake.url, Transport: domain.MCPStreamableHTTP, OAuth: true,
+		OAuthClientID: "my-client", OAuthScopes: "https://www.googleapis.com/auth/gmail.readonly",
+		OAuthMetadataURL: fake.base + "/elsewhere/openid-configuration",
+		OAuthAuthParams:  "access_type=offline&prompt=consent&client_id=forged",
+	}
+	if err := st.SaveMCPServer(ctx, &srv); err != nil {
+		t.Fatal(err)
+	}
+	authURL, err := StartMCPOAuth(ctx, st, srv, redirectURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(authURL)
+	q := u.Query()
+	if u.Path != "/o/oauth2/v2/auth" {
+		t.Fatalf("the configured metadata should name the authorization endpoint, got %s", authURL)
+	}
+	if q.Get("access_type") != "offline" || q.Get("prompt") != "consent" {
+		t.Fatalf("the server's sign-in parameters should be added, got %s", authURL)
+	}
+	if q.Get("client_id") != "my-client" || q.Get("scope") != srv.OAuthScopes {
+		t.Fatalf("sign-in parameters must not replace the client or scopes, got %s", authURL)
+	}
+	if len(fake.registered) != 0 {
+		t.Fatalf("a configured client must not be registered again, got %v", fake.registered)
 	}
 }

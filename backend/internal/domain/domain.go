@@ -384,7 +384,13 @@ type ChatMCPServer struct {
 	OAuth         bool   `gorm:"column:oauth;not null;default:false"`
 	OAuthClientID string `gorm:"column:oauth_client_id;size:255;not null;default:''"`
 	OAuthScopes   string `gorm:"column:oauth_scopes;size:1024;not null;default:''"`
-	Enabled       bool   `gorm:"not null;default:true"`
+	// OAuthMetadataURL is the authorization server's metadata, for servers
+	// whose authorization server can't be discovered from their origin.
+	// OAuthAuthParams is a query string added to the authorization URL, e.g.
+	// access_type=offline for Google to give a refresh token.
+	OAuthMetadataURL string `gorm:"column:oauth_metadata_url;type:text;not null;default:''"`
+	OAuthAuthParams  string `gorm:"column:oauth_auth_params;type:text;not null;default:''"`
+	Enabled          bool   `gorm:"not null;default:true"`
 	// AllowedTools limits which of its tools the agent gets; empty is all.
 	AllowedTools []string `gorm:"type:text;serializer:json"`
 	CreatedAt    time.Time

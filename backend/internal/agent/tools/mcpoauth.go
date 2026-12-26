@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,6 +69,9 @@ func StartMCPOAuth(ctx context.Context, st *store.Store, srv domain.ChatMCPServe
 	if err != nil {
 		return "", fmt.Errorf("finding the server's sign-in: %w", err)
 	}
+	if authURL, err = withAuthParams(authURL, srv.OAuthAuthParams); err != nil {
+		return "", err
+	}
 	expires := time.Now().UTC().Add(oauthSignInTime)
 	o.State, o.CodeVerifier, o.StateExpiresAt = state, verifier, &expires
 	if err := st.SaveMCPOAuth(ctx, &o); err != nil {
@@ -114,14 +118,42 @@ func AbandonMCPOAuth(ctx context.Context, st *store.Store, state string) (domain
 	return st.GetMCPServer(ctx, o.ChatID, o.MCPServerID)
 }
 
+// ReservedAuthParams are the authorization URL's own parameters, which a
+// server's OAuthAuthParams can't replace.
+var ReservedAuthParams = []string{"response_type", "client_id", "redirect_uri", "state", "scope", "code_challenge", "code_challenge_method"}
+
+// withAuthParams adds a server's extra parameters to its authorization URL.
+func withAuthParams(authURL, extra string) (string, error) {
+	if extra == "" {
+		return authURL, nil
+	}
+	params, err := url.ParseQuery(extra)
+	if err != nil {
+		return "", fmt.Errorf("the server's sign-in parameters: %w", err)
+	}
+	u, err := url.Parse(authURL)
+	if err != nil {
+		return "", err
+	}
+	q := u.Query()
+	for k, vs := range params {
+		if !slices.Contains(ReservedAuthParams, k) {
+			q[k] = vs
+		}
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
 func oauthConfig(srv domain.ChatMCPServer, o domain.ChatMCPOAuth, secret string) transport.OAuthConfig {
 	cfg := transport.OAuthConfig{
-		ClientID:     cmp.Or(srv.OAuthClientID, o.ClientID),
-		ClientSecret: o.ClientSecret,
-		RedirectURI:  o.RedirectURI,
-		Scopes:       strings.Fields(srv.OAuthScopes),
-		PKCEEnabled:  true,
-		HTTPClient:   oauthHTTP,
+		ClientID:              cmp.Or(srv.OAuthClientID, o.ClientID),
+		ClientSecret:          o.ClientSecret,
+		RedirectURI:           o.RedirectURI,
+		Scopes:                strings.Fields(srv.OAuthScopes),
+		AuthServerMetadataURL: srv.OAuthMetadataURL,
+		PKCEEnabled:           true,
+		HTTPClient:            oauthHTTP,
 	}
 	if srv.OAuthClientID != "" {
 		cfg.ClientSecret = secret
