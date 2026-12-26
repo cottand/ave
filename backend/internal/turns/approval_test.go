@@ -39,8 +39,7 @@ func approvalSetup(t *testing.T, mode guard.Mode) *fixture {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	chat, _ := st.EnsureDefaultChat(ctx)
-	user, _ := st.EnsureDefaultUser(ctx)
+	user, chat, _ := st.CreateUser(ctx, "user", "")
 	bot, _ := st.EnsureBot(ctx, "Bot")
 	if err := st.SetChatSettings(ctx, chat.ID, map[string]string{guard.ModeSetting: string(mode)}); err != nil {
 		t.Fatal(err)
@@ -56,7 +55,7 @@ func approvalSetup(t *testing.T, mode guard.Mode) *fixture {
 		Model:         model,
 		Tools:         append([]tool.BaseTool(nil), sandboxTools...),
 		MaxIterations: 5,
-		Approver:      &guard.Service{Store: st},
+		Approver:      &Approver{Store: st},
 		Checkpoints:   checkpoints,
 	})
 	if err != nil {
@@ -149,7 +148,7 @@ func TestDenyWithMessage(t *testing.T) {
 	f.send(t, "run it")
 	f.runner.Wait()
 
-	msg, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, "no, list files instead", store.Choice{})
+	msg, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, "no, list files instead", domain.Choice{})
 	if err != nil {
 		t.Fatal(err)
 	}

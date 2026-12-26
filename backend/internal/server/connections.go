@@ -1,0 +1,229 @@
+package server
+
+import (
+	"cmp"
+	"errors"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/cottand/ave/internal/agent/tools"
+	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/store"
+)
+
+// secretJSON never carries a secret's value.
+type secretJSON struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func (h *handlers) chatSecrets(c *gin.Context) {
+	chatID := c.Param("id")
+	secrets, err := h.store.ChatSecrets(c.Request.Context(), chatID)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	out := make([]secretJSON, len(secrets))
+	for i, s := range secrets {
+		out[i] = secretJSON{ID: s.ID, Name: s.Name, CreatedAt: s.CreatedAt}
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func (h *handlers) addSecret(c *gin.Context) {
+	chatID := c.Param("id")
+	var req struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Name) == "" || req.Value == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "a secret needs a name and a value"})
+		return
+	}
+	sec := domain.ChatSecret{ChatID: chatID, Name: strings.TrimSpace(req.Name), Value: req.Value}
+	err := h.store.AddSecret(c.Request.Context(), &sec)
+	switch {
+	case errors.Is(err, store.ErrSecretExists):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case err != nil:
+		internalError(c, err)
+	default:
+		c.JSON(http.StatusCreated, secretJSON{ID: sec.ID, Name: sec.Name, CreatedAt: sec.CreatedAt})
+	}
+}
+
+func (h *handlers) deleteSecret(c *gin.Context) {
+	err := h.store.DeleteSecret(c.Request.Context(), c.Param("id"), c.Param("secretId"))
+	switch {
+	case errors.Is(err, store.ErrSecretNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, store.ErrSecretInUse):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case err != nil:
+		internalError(c, err)
+	default:
+		c.Status(http.StatusNoContent)
+	}
+}
+
+type mcpJSON struct {
+	ID           string              `json:"id"`
+	Name         string              `json:"name"`
+	URL          string              `json:"url"`
+	Transport    domain.MCPTransport `json:"transport"`
+	Headers      map[string]string   `json:"headers"`
+	AuthHeader   string              `json:"authHeader"`
+	AuthPrefix   string              `json:"authPrefix"`
+	SecretID     *string             `json:"secretId"`
+	Enabled      bool                `json:"enabled"`
+	AllowedTools []string            `json:"allowedTools"`
+}
+
+func toMCPJSON(m domain.ChatMCPServer) mcpJSON {
+	return mcpJSON{
+		ID: m.ID, Name: m.Name, URL: m.URL, Transport: m.Transport, Headers: nonNilMap(m.Headers),
+		AuthHeader: m.AuthHeader, AuthPrefix: m.AuthPrefix, SecretID: m.SecretID, Enabled: m.Enabled,
+		AllowedTools: nonNil(m.AllowedTools),
+	}
+}
+
+func (h *handlers) chatMCPServers(c *gin.Context) {
+	chatID := c.Param("id")
+	servers, err := h.store.ChatMCPServers(c.Request.Context(), chatID, false)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	out := make([]mcpJSON, len(servers))
+	for i, s := range servers {
+		out[i] = toMCPJSON(s)
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+var mcpName = regexp.MustCompile(`^[a-z0-9-]{1,16}$`)
+
+// bindMCP reads and checks an MCP server from the request, for chatID.
+func (h *handlers) bindMCP(c *gin.Context, chatID string) (domain.ChatMCPServer, bool) {
+	var req mcpJSON
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return domain.ChatMCPServer{}, false
+	}
+	fail := func(msg string) (domain.ChatMCPServer, bool) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": msg})
+		return domain.ChatMCPServer{}, false
+	}
+	if !mcpName.MatchString(req.Name) {
+		return fail("the name must be 1 to 16 lowercase letters, digits or dashes")
+	}
+	u, err := url.Parse(strings.TrimSpace(req.URL))
+	if err != nil || u.Host == "" || (u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname()))) {
+		return fail("the URL must be https (or http on localhost)")
+	}
+	if req.Transport != domain.MCPStreamableHTTP && req.Transport != domain.MCPSSE {
+		return fail(`transport must be "streamable_http" or "sse"`)
+	}
+	if req.SecretID != nil && *req.SecretID == "" {
+		req.SecretID = nil
+	}
+	if req.SecretID != nil {
+		if _, err := h.store.GetSecret(c.Request.Context(), chatID, *req.SecretID); err != nil {
+			return fail("that secret doesn't exist in this chat")
+		}
+	}
+	return domain.ChatMCPServer{
+		ChatID: chatID, Name: req.Name, URL: u.String(), Transport: req.Transport, Headers: req.Headers,
+		AuthHeader: cmp.Or(strings.TrimSpace(req.AuthHeader), "Authorization"), AuthPrefix: req.AuthPrefix,
+		SecretID: req.SecretID, Enabled: req.Enabled, AllowedTools: req.AllowedTools,
+	}, true
+}
+
+func (h *handlers) addMCPServer(c *gin.Context) {
+	chatID := c.Param("id")
+	m, ok := h.bindMCP(c, chatID)
+	if !ok {
+		return
+	}
+	h.saveMCP(c, &m, http.StatusCreated)
+}
+
+func (h *handlers) updateMCPServer(c *gin.Context) {
+	chatID := c.Param("id")
+	existing, err := h.store.GetMCPServer(c.Request.Context(), chatID, c.Param("mcpId"))
+	if errors.Is(err, store.ErrMCPNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	} else if err != nil {
+		internalError(c, err)
+		return
+	}
+	m, ok := h.bindMCP(c, chatID)
+	if !ok {
+		return
+	}
+	m.ID, m.CreatedAt = existing.ID, existing.CreatedAt
+	h.saveMCP(c, &m, http.StatusOK)
+}
+
+func (h *handlers) saveMCP(c *gin.Context, m *domain.ChatMCPServer, status int) {
+	err := h.store.SaveMCPServer(c.Request.Context(), m)
+	switch {
+	case errors.Is(err, store.ErrMCPExists):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case err != nil:
+		internalError(c, err)
+	default:
+		c.JSON(status, toMCPJSON(*m))
+	}
+}
+
+func (h *handlers) deleteMCPServer(c *gin.Context) {
+	err := h.store.DeleteMCPServer(c.Request.Context(), c.Param("id"), c.Param("mcpId"))
+	switch {
+	case errors.Is(err, store.ErrMCPNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case err != nil:
+		internalError(c, err)
+	default:
+		c.Status(http.StatusNoContent)
+	}
+}
+
+// testMCPServer connects to a server and lists its tools.
+func (h *handlers) testMCPServer(c *gin.Context) {
+	m, err := h.store.GetMCPServer(c.Request.Context(), c.Param("id"), c.Param("mcpId"))
+	if errors.Is(err, store.ErrMCPNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	} else if err != nil {
+		internalError(c, err)
+		return
+	}
+	// Every tool, so the allowlist can be picked from them.
+	m.AllowedTools = nil
+	names, err := tools.TestMCP(c.Request.Context(), h.store, m)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"tools": names})
+}
+
+func isLoopback(host string) bool {
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
+}
+
+func nonNilMap(m map[string]string) map[string]string {
+	if m == nil {
+		return map[string]string{}
+	}
+	return m
+}

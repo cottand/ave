@@ -59,6 +59,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		&domain.Chat{},
 		&domain.Bot{},
 		&domain.User{},
+		&domain.Session{},
 		&domain.UserMessage{},
 		&domain.BotMessage{},
 		&domain.Turn{},
@@ -70,6 +71,8 @@ func (s *Store) Migrate(ctx context.Context) error {
 		&domain.UserMemory{},
 		&domain.ChatFile{},
 		&domain.ChatSummary{},
+		&domain.ChatSecret{},
+		&domain.ChatMCPServer{},
 	)
 	if err != nil {
 		return err
@@ -80,38 +83,11 @@ func (s *Store) Migrate(ctx context.Context) error {
 	return s.reindex(ctx)
 }
 
-// EnsureDefaultChat returns the default chat, creating it if no chat exists.
-func (s *Store) EnsureDefaultChat(ctx context.Context) (domain.Chat, error) {
-	var chat domain.Chat
-	err := s.db.WithContext(ctx).Order("created_at, id").First(&chat).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		err = s.db.WithContext(ctx).Create(&chat).Error
-	}
-	return chat, err
-}
-
-// EnsureDefaultUser returns the default user, creating it if no user exists.
-func (s *Store) EnsureDefaultUser(ctx context.Context) (domain.User, error) {
-	var user domain.User
-	err := s.db.WithContext(ctx).Order("id").First(&user).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		user.Name = "user"
-		err = s.db.WithContext(ctx).Create(&user).Error
-	}
-	return user, err
-}
-
 // EnsureBot returns the bot with the given name, creating it if missing.
 func (s *Store) EnsureBot(ctx context.Context, name string) (domain.Bot, error) {
 	bot := domain.Bot{Name: name}
 	err := s.db.WithContext(ctx).Where("name = ?", name).FirstOrCreate(&bot).Error
 	return bot, err
-}
-
-func (s *Store) ListChats(ctx context.Context) ([]domain.Chat, error) {
-	var chats []domain.Chat
-	err := s.db.WithContext(ctx).Order("created_at, id").Find(&chats).Error
-	return chats, err
 }
 
 func (s *Store) GetChat(ctx context.Context, id string) (domain.Chat, error) {
@@ -130,7 +106,7 @@ type Message struct {
 	Citations []domain.Citation
 	Steps     []domain.Step
 	// Choice is what a user message asked for.
-	Choice Choice
+	Choice domain.Choice
 	// TurnID is the turn that answered (user) or produced (bot) the message;
 	// empty for user messages no turn has claimed yet.
 	TurnID string
@@ -156,7 +132,7 @@ func (s *Store) ChatMessages(ctx context.Context, chatID string) ([]Message, err
 
 	msgs := make([]Message, 0, len(userMsgs)+len(botMsgs))
 	for _, m := range userMsgs {
-		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &m.User, TurnID: deref(m.TurnID), WakeupID: deref(m.WakeupID), Choice: Choice{Kind: m.Kind, Model: m.Model, Effort: m.Effort}})
+		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &m.User, TurnID: deref(m.TurnID), WakeupID: deref(m.WakeupID), Choice: domain.Choice{Kind: m.Kind, Model: m.Model, Effort: m.Effort}})
 	}
 	for _, m := range botMsgs {
 		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, Bot: &m.Bot, Citations: m.Citations, Steps: m.Steps, TurnID: m.TurnID, Todo: m.Todo})
@@ -167,14 +143,7 @@ func (s *Store) ChatMessages(ctx context.Context, chatID string) ([]Message, err
 	return msgs, nil
 }
 
-// Choice is the model and effort a user message asked for.
-type Choice struct {
-	Kind   string
-	Model  string
-	Effort string
-}
-
-func (s *Store) AddUserMessage(ctx context.Context, chatID string, user domain.User, text string, choice Choice) (Message, error) {
+func (s *Store) AddUserMessage(ctx context.Context, chatID string, user domain.User, text string, choice domain.Choice) (Message, error) {
 	m := domain.UserMessage{
 		Timestamp: time.Now().UTC(),
 		Text:      text,
@@ -197,11 +166,11 @@ func (s *Store) AddUserMessage(ctx context.Context, chatID string, user domain.U
 }
 
 // TurnChoice is the choice of the newest message a turn answers.
-func (s *Store) TurnChoice(ctx context.Context, turnID string) (Choice, error) {
+func (s *Store) TurnChoice(ctx context.Context, turnID string) (domain.Choice, error) {
 	var m domain.UserMessage
 	err := s.db.WithContext(ctx).Select("kind", "model", "effort").
 		Where("turn_id = ?", turnID).Order("timestamp DESC, id DESC").First(&m).Error
-	return Choice{Kind: m.Kind, Model: m.Model, Effort: m.Effort}, err
+	return domain.Choice{Kind: m.Kind, Model: m.Model, Effort: m.Effort}, err
 }
 
 var ErrTurnNotRetryable = errors.New("turn is not failed")
@@ -551,16 +520,10 @@ func queueIfDecided(tx *gorm.DB, turnID string) (bool, error) {
 	return res.RowsAffected > 0, res.Error
 }
 
-// ResumeDecision is the user's answer to a paused call.
-type ResumeDecision struct {
-	Allow  bool
-	Reason string
-}
-
 // ResumeDecisions returns the answers a paused turn resumes with, by Eino
 // interrupt ID, and marks them used.
-func (s *Store) ResumeDecisions(ctx context.Context, turnID string) (map[string]ResumeDecision, error) {
-	out := map[string]ResumeDecision{}
+func (s *Store) ResumeDecisions(ctx context.Context, turnID string) (map[string]domain.Decision, error) {
+	out := map[string]domain.Decision{}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var approvals []domain.ToolApproval
 		if err := tx.Where("turn_id = ? AND interrupt_id <> '' AND status <> ?", turnID, domain.ApprovalPending).
@@ -568,7 +531,7 @@ func (s *Store) ResumeDecisions(ctx context.Context, turnID string) (map[string]
 			return err
 		}
 		for _, a := range approvals {
-			out[a.InterruptID] = ResumeDecision{Allow: a.Status == domain.ApprovalAllowed, Reason: a.Reason}
+			out[a.InterruptID] = domain.Decision{Allow: a.Status == domain.ApprovalAllowed, Reason: a.Reason}
 		}
 		return tx.Model(&domain.ToolApproval{}).Where("turn_id = ? AND interrupt_id <> ''", turnID).
 			Update("interrupt_id", "").Error
@@ -651,48 +614,77 @@ func (s *Store) GetApproval(ctx context.Context, chatID, approvalID string) (dom
 	return a, err
 }
 
-var ErrInvalidName = errors.New("name must be between 1 and 64 characters")
+var (
+	ErrInvalidName = errors.New("name must be between 1 and 64 characters")
+	ErrNameTaken   = errors.New("that name is taken")
+	ErrNoSession   = errors.New("not signed in")
+)
 
-// Login returns the user with this name, matched case-insensitively, and
-// their chat, creating either if missing. Each user has one chat for now.
-func (s *Store) Login(ctx context.Context, name string) (domain.User, domain.Chat, error) {
+// CreateUser creates a user and their chat. Names are unique regardless of
+// case. Each user has one chat for now.
+func (s *Store) CreateUser(ctx context.Context, name, passwordHash string) (domain.User, domain.Chat, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > 64 {
 		return domain.User{}, domain.Chat{}, ErrInvalidName
 	}
-	var user domain.User
+	user := domain.User{Name: name, PasswordHash: passwordHash}
 	var chat domain.Chat
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		err := tx.Where("LOWER(name) = LOWER(?)", name).First(&user).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			user = domain.User{Name: name}
-			err = tx.Create(&user).Error
-		}
-		if err != nil {
+		var taken int64
+		if err := tx.Model(&domain.User{}).Where("LOWER(name) = LOWER(?)", name).Count(&taken).Error; err != nil {
 			return err
 		}
-		err = tx.Where("user_id = ?", user.ID).Order("created_at, id").First(&chat).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			chat = domain.Chat{UserID: user.ID}
-			err = tx.Create(&chat).Error
+		if taken > 0 {
+			return ErrNameTaken
 		}
-		return err
+		if err := tx.Create(&user).Error; err != nil {
+			return err
+		}
+		chat = domain.Chat{UserID: user.ID}
+		return tx.Create(&chat).Error
 	})
 	return user, chat, err
 }
 
-// AdoptOrphanChats gives chats created before chats had owners to the oldest
-// user, the one every message was sent as back then.
-func (s *Store) AdoptOrphanChats(ctx context.Context) error {
+// UserByName finds a user by name, regardless of case.
+func (s *Store) UserByName(ctx context.Context, name string) (domain.User, error) {
 	var user domain.User
-	err := s.db.WithContext(ctx).Order("id").First(&user).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil
+	err := s.db.WithContext(ctx).Where("LOWER(name) = LOWER(?)", strings.TrimSpace(name)).First(&user).Error
+	return user, err
+}
+
+// UserChat is the user's chat.
+func (s *Store) UserChat(ctx context.Context, userID string) (domain.Chat, error) {
+	var chat domain.Chat
+	err := s.db.WithContext(ctx).Where("user_id = ?", userID).Order("created_at, id").First(&chat).Error
+	return chat, err
+}
+
+func (s *Store) CountUsers(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.db.WithContext(ctx).Model(&domain.User{}).Count(&n).Error
+	return n, err
+}
+
+// CreateSession signs a browser in as the user until expires.
+func (s *Store) CreateSession(ctx context.Context, userID, tokenHash string, expires time.Time) error {
+	return s.db.WithContext(ctx).Create(&domain.Session{ID: tokenHash, UserID: userID, ExpiresAt: expires.UTC()}).Error
+}
+
+// SessionUser is the user an unexpired session belongs to.
+func (s *Store) SessionUser(ctx context.Context, tokenHash string, now time.Time) (domain.User, error) {
+	var sess domain.Session
+	err := s.db.WithContext(ctx).Preload("User").
+		Where("id = ? AND expires_at > ?", tokenHash, now.UTC()).First(&sess).Error
+	if isNotFound(err) {
+		return domain.User{}, ErrNoSession
 	}
-	if err != nil {
-		return err
-	}
-	return s.db.WithContext(ctx).Model(&domain.Chat{}).Where("user_id = ''").Update("user_id", user.ID).Error
+	return sess.User, err
+}
+
+// DeleteSession signs a browser out, and drops expired sessions.
+func (s *Store) DeleteSession(ctx context.Context, tokenHash string, now time.Time) error {
+	return s.db.WithContext(ctx).Where("id = ? OR expires_at <= ?", tokenHash, now.UTC()).Delete(&domain.Session{}).Error
 }
 
 func (s *Store) GetUser(ctx context.Context, id string) (domain.User, error) {

@@ -6,18 +6,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/gin-gonic/gin"
 
 	"github.com/cottand/ave/internal/browser"
-	"github.com/cottand/ave/internal/config"
 	"github.com/cottand/ave/internal/sandbox/local"
-	"github.com/cottand/ave/internal/store"
 	"github.com/cottand/ave/internal/turns"
 )
 
@@ -52,30 +48,18 @@ func fakeBrowser(t *testing.T) int {
 func TestBrowserStreamControl(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	st, err := store.Open(config.Database{Path: filepath.Join(t.TempDir(), "ave.db")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = st.Close() })
-	if err := st.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	_, chat, err := st.Login(ctx, "nico")
-	if err != nil {
-		t.Fatal(err)
-	}
-
+	st := testStore(t)
 	hub := turns.NewHub()
 	lease := browser.NewLease()
 	lease.OnChange = hub.Publish
 	h := &handlers{store: st, hub: hub, sandbox: &local.Provider{Root: t.TempDir()}, lease: lease, browserPort: fakeBrowser(t)}
-	gin.SetMode(gin.TestMode)
-	r := gin.New()
-	r.GET("/api/chats/:id/browser/stream", h.browserStream)
+	r := testAPI(h)
+	me, cookie := signUp(t, r, "nico", "correct horse")
 	srv := httptest.NewServer(r)
 	defer srv.Close()
 
-	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/chats/"+chat.ID+"/browser/stream", nil)
+	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/chats/"+me.ChatID+"/browser/stream",
+		&websocket.DialOptions{HTTPHeader: http.Header{"Cookie": {cookie.String()}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +98,7 @@ func TestBrowserStreamControl(t *testing.T) {
 			break
 		}
 	}
-	if !lease.Held(chat.ID) {
+	if !lease.Held(me.ChatID) {
 		t.Fatal("taking control should hold the chat's lease")
 	}
 	write(`{"type":"input_mouse","x":2}`)
@@ -130,7 +114,7 @@ func TestBrowserStreamControl(t *testing.T) {
 
 	_ = ws.Close(websocket.StatusNormalClosure, "")
 	deadline := time.Now().Add(5 * time.Second)
-	for lease.Held(chat.ID) {
+	for lease.Held(me.ChatID) {
 		if time.Now().After(deadline) {
 			t.Fatal("leaving should release control")
 		}

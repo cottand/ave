@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/cottand/ave/internal/config"
 	"github.com/cottand/ave/internal/domain"
@@ -54,7 +55,7 @@ func TestChatSettings(t *testing.T) {
 	}
 }
 
-func TestLogin(t *testing.T) {
+func TestUsersAndSessions(t *testing.T) {
 	ctx := t.Context()
 	st, err := Open(config.Database{Path: filepath.Join(t.TempDir(), "ave.db")})
 	if err != nil {
@@ -65,39 +66,50 @@ func TestLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	alice, aliceChat, err := st.Login(ctx, "  Alice ")
+	alice, aliceChat, err := st.CreateUser(ctx, "  Alice ", "hash")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if alice.Name != "Alice" || aliceChat.UserID != alice.ID {
-		t.Fatalf("unexpected login: %+v %+v", alice, aliceChat)
+		t.Fatalf("unexpected user: %+v %+v", alice, aliceChat)
 	}
-	again, againChat, err := st.Login(ctx, "alice")
-	if err != nil {
-		t.Fatal(err)
+	if _, _, err := st.CreateUser(ctx, "alice", ""); err != ErrNameTaken {
+		t.Fatalf("names must be unique in any case, got %v", err)
 	}
-	if again.ID != alice.ID || againChat.ID != aliceChat.ID {
-		t.Fatal("logging in again, in any case, must return the same user and chat")
+	if found, err := st.UserByName(ctx, "ALICE"); err != nil || found.ID != alice.ID || found.PasswordHash != "hash" {
+		t.Fatalf("lookup by name = %+v %v", found, err)
 	}
-	_, bobChat, err := st.Login(ctx, "bob")
+	if chat, err := st.UserChat(ctx, alice.ID); err != nil || chat.ID != aliceChat.ID {
+		t.Fatalf("user chat = %+v %v", chat, err)
+	}
+	_, bobChat, err := st.CreateUser(ctx, "bob", "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if bobChat.ID == aliceChat.ID {
 		t.Fatal("a new user must get their own chat")
 	}
-	if _, _, err := st.Login(ctx, "   "); err != ErrInvalidName {
+	if _, _, err := st.CreateUser(ctx, "   ", ""); err != ErrInvalidName {
 		t.Fatalf("blank names must be rejected, got %v", err)
 	}
 
-	orphan := domain.Chat{}
-	if err := st.db.Create(&orphan).Error; err != nil {
+	now := time.Now()
+	if err := st.CreateSession(ctx, alice.ID, "live", now.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AdoptOrphanChats(ctx); err != nil {
+	if err := st.CreateSession(ctx, alice.ID, "stale", now.Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := st.GetChat(ctx, orphan.ID); got.UserID != alice.ID {
-		t.Fatalf("orphan chats go to the oldest user, got %q", got.UserID)
+	if u, err := st.SessionUser(ctx, "live", now); err != nil || u.ID != alice.ID {
+		t.Fatalf("session user = %+v %v", u, err)
+	}
+	if _, err := st.SessionUser(ctx, "stale", now); err != ErrNoSession {
+		t.Fatalf("expired sessions must not sign in, got %v", err)
+	}
+	if err := st.DeleteSession(ctx, "live", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.SessionUser(ctx, "live", now); err != ErrNoSession {
+		t.Fatalf("deleted sessions must not sign in, got %v", err)
 	}
 }

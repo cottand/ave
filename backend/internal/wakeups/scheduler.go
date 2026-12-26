@@ -64,7 +64,7 @@ func (s *Scheduler) FireDue(ctx context.Context) {
 			continue
 		}
 		ch := s.Agents.FromSettings(settings)
-		fired, err := s.Store.FireWakeup(ctx, w.ID, now, store.Choice{Kind: ch.Kind, Model: ch.Model, Effort: ch.Effort})
+		fired, err := s.Store.FireWakeup(ctx, w.ID, now, ch)
 		if err != nil {
 			log.Error("firing wakeup", "err", err)
 			continue

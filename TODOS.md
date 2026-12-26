@@ -26,8 +26,11 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
 - **More search backends**: SearXNG, Google, Bing via eino-ext.
 - **Live events without refetching**: running turns' steps are saved on the turn, and a "changed" event makes the page
   reload everything. Sending the steps themselves over SSE would be lighter.
-- **MCP connectors**: per-chat remote MCP servers (eino-ext `components/tool/mcp`), with `chat_secrets` (encrypted at
-  rest, entered in the UI only) and `chat_mcp_servers` holding everything needed to connect, including a `secret_id`.
+- **MCP follow-ups**:
+  - encrypt `chat_secrets` values at rest (e.g. AES-GCM with a key from `AVE_SECRETS_KEY`);
+  - OAuth for servers that need it;
+  - cache tool lists between turns instead of connecting to every server each turn;
+  - show MCP tool results' non-text content (images, resources), which arrive as raw result JSON today.
 - **Delegate usage**: the helper agent's tokens aren't counted in the turn's usage.
 - **Streaming**: text deltas over SSE so replies render as they are written.
 
@@ -77,4 +80,4 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
 ## Platform
 
 - **Database migrations**: replace the single in-place start schema once there is data worth keeping.
-- **Accounts**: real users instead of the default user.
+- **Accounts**: change passwords, a CLI to add users when sign-ups are closed, and rate-limiting logins.

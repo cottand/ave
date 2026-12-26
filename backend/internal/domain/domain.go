@@ -19,6 +19,8 @@ const (
 	MemoryIDName      = "memory"
 	FileIDName        = "file"
 	SummaryIDName     = "summary"
+	SecretIDName      = "secret"
+	MCPServerIDName   = "mcp"
 )
 
 type TurnStatus string
@@ -48,6 +50,18 @@ type Bot struct {
 type User struct {
 	ID   string `gorm:"primaryKey;size:64"`
 	Name string `gorm:"size:255;not null;uniqueIndex"`
+	// PasswordHash is an auth.HashPassword hash; empty matches no password.
+	PasswordHash string `gorm:"size:255;not null;default:''"`
+}
+
+// Session is a signed-in browser. Its ID is the hash of the token in the
+// browser's cookie.
+type Session struct {
+	ID        string `gorm:"primaryKey;size:64"`
+	UserID    string `gorm:"size:64;not null;index"`
+	User      User
+	CreatedAt time.Time
+	ExpiresAt time.Time `gorm:"not null;index"`
 }
 
 type UserMessage struct {
@@ -107,6 +121,20 @@ type Step struct {
 	// "denied"; ApprovalReason says why.
 	Approval       string `json:"approval,omitempty"`
 	ApprovalReason string `json:"approvalReason,omitempty"`
+}
+
+// Choice is the agent kind, model and effort a message asked for. Empty fields
+// mean the defaults.
+type Choice struct {
+	Kind   string
+	Model  string
+	Effort string
+}
+
+// Decision is the user's answer to a pending approval.
+type Decision struct {
+	Allow  bool
+	Reason string
 }
 
 type Citation struct {
@@ -314,5 +342,49 @@ type ChatSummary struct {
 }
 
 func (m *ChatSummary) BeforeCreate(*gorm.DB) error { setID(&m.ID, SummaryIDName); return nil }
-func (m *UserMemory) BeforeCreate(*gorm.DB) error  { setID(&m.ID, MemoryIDName); return nil }
-func (m *ChatFile) BeforeCreate(*gorm.DB) error    { setID(&m.ID, FileIDName); return nil }
+
+// ChatSecret is a credential the user stored for a chat's connectors. The
+// agent never sees its value.
+type ChatSecret struct {
+	ID     string `gorm:"primaryKey;size:64"`
+	ChatID string `gorm:"size:64;not null;uniqueIndex:idx_chat_secrets_name,priority:1"`
+	Chat   Chat
+	Name   string `gorm:"size:255;not null;uniqueIndex:idx_chat_secrets_name,priority:2"`
+	// Value is stored in plain text for now.
+	Value     string `gorm:"type:text;not null"`
+	CreatedAt time.Time
+}
+
+type MCPTransport string
+
+const (
+	MCPStreamableHTTP MCPTransport = "streamable_http"
+	MCPSSE            MCPTransport = "sse"
+)
+
+// ChatMCPServer is a remote MCP server whose tools the agent gets in a chat.
+type ChatMCPServer struct {
+	ID     string `gorm:"primaryKey;size:64"`
+	ChatID string `gorm:"size:64;not null;uniqueIndex:idx_chat_mcp_servers_name,priority:1"`
+	Chat   Chat
+	// Name prefixes its tools, as <name>__<tool>.
+	Name      string       `gorm:"size:16;not null;uniqueIndex:idx_chat_mcp_servers_name,priority:2"`
+	URL       string       `gorm:"type:text;not null"`
+	Transport MCPTransport `gorm:"size:32;not null"`
+	// Headers are sent as they are; credentials go in the secret instead.
+	Headers map[string]string `gorm:"type:text;serializer:json"`
+	// AuthHeader carries the secret, as AuthPrefix followed by its value.
+	AuthHeader string  `gorm:"size:255;not null;default:'Authorization'"`
+	AuthPrefix string  `gorm:"size:255;not null;default:''"`
+	SecretID   *string `gorm:"size:64;index"`
+	Enabled    bool    `gorm:"not null;default:true"`
+	// AllowedTools limits which of its tools the agent gets; empty is all.
+	AllowedTools []string `gorm:"type:text;serializer:json"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+func (m *ChatSecret) BeforeCreate(*gorm.DB) error    { setID(&m.ID, SecretIDName); return nil }
+func (m *ChatMCPServer) BeforeCreate(*gorm.DB) error { setID(&m.ID, MCPServerIDName); return nil }
+func (m *UserMemory) BeforeCreate(*gorm.DB) error    { setID(&m.ID, MemoryIDName); return nil }
+func (m *ChatFile) BeforeCreate(*gorm.DB) error      { setID(&m.ID, FileIDName); return nil }

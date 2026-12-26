@@ -155,7 +155,8 @@ func (r *Runner) runNext(chatID string) bool {
 	r.opts.Hub.Publish(chatID)
 	defer r.opts.Hub.Publish(chatID)
 
-	res, err := r.reply(turn, ag, paused, agent.Choice{Kind: info.Kind, Model: choice.Model, Effort: choice.Effort}, retriedErr)
+	choice.Kind = info.Kind
+	res, err := r.reply(turn, ag, paused, choice, retriedErr)
 	// Persist the outcome even when the runner is shutting down.
 	saveCtx := context.WithoutCancel(r.ctx)
 	if err == nil && res.Interrupted != nil {
@@ -211,13 +212,19 @@ func (r *Runner) reply(turn *domain.Turn, ag *agent.Agent, paused bool, choice a
 	if err != nil {
 		return agent.Result{}, err
 	}
-	ctx := agent.WithMemory(guard.WithRun(sandbox.WithChat(r.ctx, chatID), run), memory)
-	ctx = agent.WithProgress(ctx, func(steps []agent.Step) {
-		live := make([]domain.Step, len(steps))
-		for i, st := range steps {
-			live[i] = domain.Step{CallID: st.CallID, Tool: st.Tool, Label: st.Label}
-		}
-		if err := r.opts.Store.SetTurnLiveSteps(context.WithoutCancel(r.ctx), turn.ID, live); err != nil {
+	ctx := guard.WithRun(sandbox.WithChat(r.ctx, chatID), run)
+	// A chat's MCP servers add tools for this turn only.
+	mcpTools, mcpPrompt, disconnect := tools.ChatMCP(ctx, r.opts.Store, chatID)
+	defer disconnect()
+	if ag, err = ag.With(ctx, mcpTools); err != nil {
+		return agent.Result{}, fmt.Errorf("adding MCP tools: %w", err)
+	}
+	if mcpPrompt != "" {
+		memory += "\n\n" + mcpPrompt
+	}
+	ctx = agent.WithMemory(ctx, memory)
+	ctx = agent.WithProgress(ctx, func(steps []domain.Step) {
+		if err := r.opts.Store.SetTurnLiveSteps(context.WithoutCancel(r.ctx), turn.ID, steps); err != nil {
 			slog.Warn("saving live steps", "turn", turn.ID, "err", err)
 			return
 		}
@@ -352,11 +359,7 @@ func (r *Runner) resume(ctx context.Context, turn *domain.Turn, ag *agent.Agent,
 			return agent.Result{}, fmt.Errorf("decoding paused messages: %w", err)
 		}
 	}
-	targets := make(map[string]guard.Decision, len(decisions))
-	for interruptID, d := range decisions {
-		targets[interruptID] = guard.Decision{Allow: d.Allow, Reason: d.Reason}
-	}
-	return ag.Resume(ctx, turn.ID, choice, targets, prior)
+	return ag.Resume(ctx, turn.ID, choice, decisions, prior)
 }
 
 // policy is what the turn's tool calls are checked against: the chat's mode
@@ -378,7 +381,7 @@ func (r *Runner) policy(turn *domain.Turn, msgs []store.Message) (guard.Run, err
 		ChatID:  turn.ChatID,
 		TurnID:  turn.ID,
 		Mode:    mode,
-		Rules:   guard.Rules(rules),
+		Rules:   toRules(rules),
 		Request: turnRequest(turn.ID, msgs),
 	}, nil
 }
@@ -540,18 +543,10 @@ func toOutput(res agent.Result) (store.TurnOutput, error) {
 	if err != nil {
 		return store.TurnOutput{}, fmt.Errorf("encoding turn messages: %w", err)
 	}
-	citations := make([]domain.Citation, len(res.Citations))
-	for i, c := range res.Citations {
-		citations[i] = domain.Citation{URL: c.URL, Title: c.Title, CitedText: c.CitedText}
-	}
-	steps := make([]domain.Step, len(res.Steps))
-	for i, st := range res.Steps {
-		steps[i] = domain.Step{CallID: st.CallID, Tool: st.Tool, Label: st.Label}
-	}
 	return store.TurnOutput{
 		Text:             res.Text,
-		Citations:        citations,
-		Steps:            steps,
+		Citations:        res.Citations,
+		Steps:            slices.Clone(res.Steps),
 		Messages:         string(messages),
 		InputTokens:      res.Usage.InputTokens,
 		OutputTokens:     res.Usage.OutputTokens,

@@ -28,7 +28,7 @@ func workspaceSetup(t *testing.T) (*store.Store, domain.Chat, *local.Provider, c
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	_, chat, err := st.Login(t.Context(), "nico")
+	_, chat, err := st.CreateUser(t.Context(), "nico", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func mustMemories(t *testing.T, st *store.Store, ctx context.Context) []domain.U
 func TestChatSearchTool(t *testing.T) {
 	st, chat, _, ctx := workspaceSetup(t)
 	user, _ := st.GetUser(ctx, chat.UserID)
-	msg, err := st.AddUserMessage(ctx, chat.ID, user, "my locker code is 4417", store.Choice{})
+	msg, err := st.AddUserMessage(ctx, chat.ID, user, "my locker code is 4417", domain.Choice{})
 	if err != nil {
 		t.Fatal(err)
 	}

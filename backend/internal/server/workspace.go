@@ -17,7 +17,7 @@ import (
 // sharedFile serves a file the agent shared in a chat. Images, PDFs and
 // plain text open in the browser; anything else downloads.
 func (h *handlers) sharedFile(c *gin.Context) {
-	f, err := h.store.CallFile(c, c.Param("id"), c.Param("turnId"), c.Param("callId"))
+	f, err := h.store.CallFile(c.Request.Context(), c.Param("id"), c.Param("turnId"), c.Param("callId"))
 	switch {
 	case errors.Is(err, store.ErrFileNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "file not found"})
@@ -61,11 +61,8 @@ type memoryRequest struct {
 
 // chatMemory lists what the agent remembers about the chat's user.
 func (h *handlers) chatMemory(c *gin.Context) {
-	owner, ok := h.chatOwner(c)
-	if !ok {
-		return
-	}
-	mems, err := h.store.UserMemories(c, owner)
+	owner := currentUser(c).ID
+	mems, err := h.store.UserMemories(c.Request.Context(), owner)
 	if err != nil {
 		internalError(c, err)
 		return
@@ -78,16 +75,13 @@ func (h *handlers) chatMemory(c *gin.Context) {
 }
 
 func (h *handlers) addMemory(c *gin.Context) {
-	owner, ok := h.chatOwner(c)
-	if !ok {
-		return
-	}
+	owner := currentUser(c).ID
 	req, ok := bindMemory(c)
 	if !ok {
 		return
 	}
 	m := domain.UserMemory{UserID: owner, Kind: req.Kind, Title: req.Title, Content: req.Content}
-	if err := h.store.AddMemory(c, &m); err != nil {
+	if err := h.store.AddMemory(c.Request.Context(), &m); err != nil {
 		internalError(c, err)
 		return
 	}
@@ -95,15 +89,12 @@ func (h *handlers) addMemory(c *gin.Context) {
 }
 
 func (h *handlers) updateMemory(c *gin.Context) {
-	owner, ok := h.chatOwner(c)
-	if !ok {
-		return
-	}
+	owner := currentUser(c).ID
 	req, ok := bindMemory(c)
 	if !ok {
 		return
 	}
-	m, err := h.store.UpdateMemory(c, owner, c.Param("memoryId"), req.Title, req.Content)
+	m, err := h.store.UpdateMemory(c.Request.Context(), owner, c.Param("memoryId"), req.Title, req.Content)
 	switch {
 	case errors.Is(err, store.ErrMemoryNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "memory not found"})
@@ -115,11 +106,8 @@ func (h *handlers) updateMemory(c *gin.Context) {
 }
 
 func (h *handlers) deleteMemory(c *gin.Context) {
-	owner, ok := h.chatOwner(c)
-	if !ok {
-		return
-	}
-	err := h.store.DeleteMemory(c, owner, c.Param("memoryId"))
+	owner := currentUser(c).ID
+	err := h.store.DeleteMemory(c.Request.Context(), owner, c.Param("memoryId"))
 	switch {
 	case errors.Is(err, store.ErrMemoryNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "memory not found"})
@@ -152,20 +140,6 @@ func bindMemory(c *gin.Context) (memoryRequest, bool) {
 		req.Kind = domain.MemoryFact
 	}
 	return req, true
-}
-
-// chatOwner is the user who owns the chat in the request.
-func (h *handlers) chatOwner(c *gin.Context) (string, bool) {
-	chatID := c.Param("id")
-	if !h.chatExists(c, chatID) {
-		return "", false
-	}
-	owner, err := h.owner(c, chatID)
-	if err != nil {
-		internalError(c, err)
-		return "", false
-	}
-	return owner.ID, true
 }
 
 func toMemoryJSON(m domain.UserMemory) memoryJSON {

@@ -14,8 +14,7 @@
   startup. `internal/store` holds the queries. There are no migrations: `Store.Migrate` (AutoMigrate) is the single
   start schema, edited in place, and the dev DB (`.dev/ave.db`) is deleted when the schema changes.
 - **Domain** (`internal/domain`): `Chat`, `User`, `Bot`, `UserMessage`, `BotMessage`. Messages have a timestamp, text,
-  a chat, and a user or bot author. Startup ensures a default chat and a default user. The API merges both message
-  kinds into one timeline sorted by timestamp.
+  a chat, and a user or bot author. The API merges both message kinds into one timeline sorted by timestamp.
 - **IDs** (`internal/id`): `<prefix>_<base58check(uuidv7)>`, with prefixes `chat`, `user`, `bot`, `usermsg`, `botmsg` and
   `turn`. IDs are set in GORM `BeforeCreate` hooks.
 - **Agents** (`internal/agent`): the bot runs on [Eino](https://github.com/cloudwego/eino) (v0.9, the Beta
@@ -114,6 +113,15 @@
     escaped, in any case and spacing, so attributes can't be forged. The system prompt explains the tag and has no date or time, and the
     attributes come only from stored messages, so a replayed transcript keeps its cached prefix. New metadata goes in
     as attributes.
+- **MCP connectors** (`internal/agent/tools/mcp.go`): per-chat remote MCP servers (`chat_mcp_servers`: name, URL,
+  Streamable HTTP or SSE, headers, auth header and prefix, `secret_id`, enabled, allowed tools) and `chat_secrets`
+  (name and value; plain text for now, and never returned by the API). Users manage both in the UI's Connections
+  drawer, where Test connects and lists the tools.
+  - Each turn connects to the chat's enabled servers (eino-ext `components/tool/mcp` over `mark3labs/mcp-go`) and runs
+    on `Agent.With`, a sibling agent with those tools added, since Eino fixes an agent's tools when it's built.
+  - Tools are named `<server>__<tool>`. They're never read-only, so they follow the approval mode.
+  - A server that fails to connect is left out and named in the turn's system prompt (`<mcp>` section).
+  - Remote servers only: http is accepted only on loopback, for development.
 - **Summaries** (`turns.Runner.summarize`): each turn records the size of its last model call (`context_tokens`).
   Before a fresh turn, if the previous turn reached `agent.summarize.threshold_tokens` (default 500k) or failed for
   being too long, the turn's model summarises everything but the last 3 turns, folding in the previous summary
@@ -158,12 +166,25 @@
   turn resumes from its checkpoint. A new message while a turn is awaiting denies its pending calls with the message as
   the reason, and that turn continues. Every decision, automatic or not, is kept in `tool_approvals` and shown on the
   reply's steps.
-- **Users**: login is a name only, with no password or authentication. `POST /api/login` finds the user
-  (case-insensitively) or creates them, plus their single chat. The browser remembers the name in `localStorage` and
-  logs in again when `/` opens. A chat's messages are authored by its owner (`chats.user_id`). Chats from before owners
-  existed are adopted by the oldest user at startup.
-- **Live updates**: `GET /api/chats/:id/events` is an SSE stream of "changed" pings from an in-process hub. The page
-  refetches messages and active turns on each ping and renders "Thinking…" and failure rows.
+- **Users** (`internal/auth`, `server/auth.go`):
+  - Users sign in with a name (case-insensitive) and a password, hashed with PBKDF2-SHA256 (stdlib `crypto/pbkdf2`).
+  - `POST /api/login` only signs in: an unknown name is "wrong name or password". `POST /api/signup` creates the user
+    and their single chat. Only the first user can sign up, unless `auth.allow_signup` is set. `GET /api/signup`
+    says whether sign-ups are open and whether there are no users yet, so the page shows "Create an account" only
+    when it would work, and opens on it for a new instance.
+  - Sign-in creates a `sessions` row, keyed by the SHA-256 of a random token, and sets that token as the `ave_session`
+    cookie for 30 days. The cookie is HttpOnly and `SameSite=Strict`, on `/api`, and Secure behind TLS or
+    `X-Forwarded-Proto: https`.
+  - `GET /api/me` is the signed-in user and their chat; `POST /api/logout` ends the session.
+  - Every route but `/health`, `/login` and `/logout` needs a session (`requireUser`). Routes under
+    `/api/chats/:id` also need the chat to be the caller's (`requireChat`); other users' chats are 404s.
+  - `http.CrossOriginProtection` refuses cross-site state-changing requests, so other sites can't act through the
+    user's browser.
+  - A chat's messages are authored by its owner (`chats.user_id`).
+- **Live updates**: `GET /api/chats/:id/events` is an SSE stream of "changed" pings from an in-process hub. On each
+  ping the page refetches messages, turns and wakeups (`app:chat`). The chat, catalog, settings and rules are loaded
+  by the chat's layout (`app:chat-settings`), and refetched only when the user changes them. It renders "Thinking…"
+  and failure rows.
 - **Frontend**: SvelteKit 3 SPA (adapter-static, `ssr = false`). Config lives in `vite.config.ts` (there is no
   `svelte.config.js`), and `#lib` replaces `$lib`. UI uses shadcn-svelte: components are copied into
   `src/lib/components/ui` via the shadcn CLI and committed. The theme is the CSS variables in `src/app.css`, light or

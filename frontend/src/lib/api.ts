@@ -1,11 +1,13 @@
-export type Chat = {
-	id: string;
-	createdAt: string;
-};
+import { redirect } from '@sveltejs/kit';
 
 export type Login = {
 	user: { id: string; name: string };
 	chatId: string;
+};
+
+export type SignupStatus = {
+	open: boolean;
+	firstUser: boolean;
 };
 
 export type ChatDetail = {
@@ -109,6 +111,27 @@ export type Rule = {
 	arguments: string;
 };
 
+// Secret is a chat's stored credential; its value never leaves the server.
+export type Secret = {
+	id: string;
+	name: string;
+	createdAt: string;
+};
+
+// MCPServer is a remote MCP server whose tools the agent gets in a chat.
+export type MCPServer = {
+	id: string;
+	name: string;
+	url: string;
+	transport: 'streamable_http' | 'sse';
+	headers: Record<string, string>;
+	authHeader: string;
+	authPrefix: string;
+	secretId: string | null;
+	enabled: boolean;
+	allowedTools: string[];
+};
+
 // Wakeup makes the agent wake itself up in the chat at a cron.
 export type Wakeup = {
 	id: string;
@@ -124,6 +147,9 @@ export type Wakeup = {
 
 export async function getJSON<T>(fetch: typeof globalThis.fetch, url: string): Promise<T> {
 	const res = await fetch(url);
+	if (res.status === 401) {
+		redirect(307, '/');
+	}
 	if (!res.ok) {
 		throw new Error(`${url}: ${res.status} ${res.statusText}`);
 	}

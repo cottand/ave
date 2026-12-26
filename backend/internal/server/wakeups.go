@@ -24,7 +24,7 @@ type wakeupJSON struct {
 
 // chatWakeups lists the chat's wakeups that will still fire.
 func (h *handlers) chatWakeups(c *gin.Context) {
-	ws, err := h.store.ChatWakeups(c, c.Param("id"), false)
+	ws, err := h.store.ChatWakeups(c.Request.Context(), c.Param("id"), false)
 	if err != nil {
 		internalError(c, err)
 		return
@@ -48,7 +48,7 @@ func (h *handlers) updateWakeup(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "body must set enabled"})
 		return
 	}
-	w, err := h.store.UpdateWakeup(c, chatID, c.Param("wakeupId"), store.WakeupChange{Enabled: req.Enabled}, time.Now())
+	w, err := h.store.UpdateWakeup(c.Request.Context(), chatID, c.Param("wakeupId"), store.WakeupChange{Enabled: req.Enabled}, time.Now())
 	switch {
 	case errors.Is(err, store.ErrWakeupNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "wakeup not found"})

@@ -11,6 +11,7 @@ import (
 
 type Config struct {
 	Listen   Listen   `mapstructure:"listen"`
+	Auth     Auth     `mapstructure:"auth"`
 	Database Database `mapstructure:"database"`
 	Agent    Agent    `mapstructure:"agent"`
 	Tools    Tools    `mapstructure:"tools"`
@@ -24,6 +25,12 @@ type Listen struct {
 
 func (l Listen) Addr() string {
 	return net.JoinHostPort(l.Host, strconv.Itoa(l.Port))
+}
+
+type Auth struct {
+	// AllowSignup lets anyone sign up with a new name. Otherwise only the
+	// first user can sign up.
+	AllowSignup bool `mapstructure:"allow_signup"`
 }
 
 type Database struct {
@@ -135,6 +142,8 @@ func New() *viper.Viper {
 
 	v.SetDefault("listen.host", "127.0.0.1")
 	v.SetDefault("listen.port", 5955)
+
+	v.SetDefault("auth.allow_signup", false)
 
 	v.SetDefault("database.path", "ave.db")
 

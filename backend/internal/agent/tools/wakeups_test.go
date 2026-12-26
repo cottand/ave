@@ -25,7 +25,7 @@ func newWakeupTools(t *testing.T) (*wakeupTools, *store.Store, string, context.C
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	_, chat, err := st.Login(t.Context(), "nico")
+	_, chat, err := st.CreateUser(t.Context(), "nico", "")
 	if err != nil {
 		t.Fatal(err)
 	}

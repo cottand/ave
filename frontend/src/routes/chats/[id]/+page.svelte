@@ -2,6 +2,7 @@
 	import AlarmClockIcon from '@lucide/svelte/icons/alarm-clock';
 	import AppWindowIcon from '@lucide/svelte/icons/app-window';
 	import BrainIcon from '@lucide/svelte/icons/brain';
+	import PlugIcon from '@lucide/svelte/icons/plug';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
 	import ArrowUpRightIcon from '@lucide/svelte/icons/arrow-up-right';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
@@ -9,7 +10,6 @@
 	import MessageCircleDashedIcon from '@lucide/svelte/icons/message-circle-dashed';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { goto, invalidate } from '$app/navigation';
-	import { forgetName } from '#lib/session.ts';
 	import XIcon from '@lucide/svelte/icons/x';
 	import {
 		del,
@@ -35,6 +35,7 @@
 	import Markdown from '#lib/components/markdown/markdown.svelte';
 	import Timestamp from '#lib/components/timestamp.svelte';
 	import ApprovalCard from './approval-card.svelte';
+	import ConnectionsPanel from './connections-panel.svelte';
 	import MemoryPanel from './memory-panel.svelte';
 	import Steps from './steps.svelte';
 	import TodoList from './todo-list.svelte';
@@ -99,22 +100,23 @@
 		}
 	}
 
-	function switchUser() {
-		forgetName();
-		goto('/');
+	async function signOut() {
+		await post('/api/logout');
+		await goto('/');
 	}
 
 	async function removeRule(rule: Rule) {
 		try {
 			await del(`/api/chats/${chatId}/rules`, rule);
 		} finally {
-			await invalidate('app:chat');
+			await invalidate('app:chat-settings');
 		}
 	}
 
 	const wide = new MediaQuery('min-width: 1024px');
 	let browserOpen = $state(false);
 	let memoryOpen = $state(false);
+	let connectionsOpen = $state(false);
 
 	// The live view opens when the agent starts using the browser.
 	const browserSteps = $derived(
@@ -190,6 +192,10 @@
 				<div class="flex items-baseline justify-between gap-4">
 					<div class="text-xl font-semibold tracking-tight">ave</div>
 					<div class="flex items-center gap-3">
+						<Button size="xs" variant={connectionsOpen ? 'secondary' : 'ghost'} onclick={() => (connectionsOpen = true)}>
+							<PlugIcon />
+							Connections
+						</Button>
 						<Button size="xs" variant={memoryOpen ? 'secondary' : 'ghost'} onclick={() => (memoryOpen = true)}>
 							<BrainIcon />
 							Memory
@@ -208,8 +214,8 @@
 						{#if data.chat.user}
 							<div class="text-muted-foreground text-xs">
 								{data.chat.user.name} ·
-								<button type="button" class="hover:text-foreground underline underline-offset-4" onclick={switchUser}>
-									Switch user
+								<button type="button" class="hover:text-foreground underline underline-offset-4" onclick={signOut}>
+									Sign out
 								</button>
 							</div>
 						{/if}
@@ -439,6 +445,19 @@
 		<div class="mx-auto flex min-h-0 w-full max-w-2xl flex-col px-4 pb-6">
 			{#if memoryOpen}
 				<MemoryPanel {chatId} />
+			{/if}
+		</div>
+	</Drawer.Content>
+</Drawer.Root>
+
+<Drawer.Root bind:open={connectionsOpen}>
+	<Drawer.Content class="max-h-[85dvh]">
+		<Drawer.Header>
+			<Drawer.Title>Connections</Drawer.Title>
+		</Drawer.Header>
+		<div class="mx-auto flex min-h-0 w-full max-w-2xl flex-col px-4 pb-6">
+			{#if connectionsOpen}
+				<ConnectionsPanel {chatId} />
 			{/if}
 		</div>
 	</Drawer.Content>
