@@ -198,7 +198,9 @@
 			maxlength={10000}
 			disabled={sending}
 			onkeydown={(event) => {
-				if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+				// Touch keyboards have no handy Shift+Return, so there Return adds a line and the button sends.
+				const returnSends = matchMedia('(pointer: fine)').matches;
+				if (event.key === 'Enter' && returnSends && !event.shiftKey && !event.isComposing) {
 					event.preventDefault();
 					form?.requestSubmit();
 				}
