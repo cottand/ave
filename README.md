@@ -54,8 +54,8 @@ CLI is logged in (or has a token), the API agent with an API key, and the echo a
 
 ## Notifications
 
-The bell in a chat's header turns on push notifications for that device: for replies, failed replies and approval
-requests, while nobody has the chat on screen.
+The bell in a chat's header turns on push notifications for that device: for replies, failed replies, approval
+requests and questions, while nobody has the chat on screen.
 
 - ave must be served over HTTPS (or `localhost`), and the server must be able to reach the browsers' push services.
 - Android: works in the browser or installed.

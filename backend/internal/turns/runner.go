@@ -39,8 +39,8 @@ type Options struct {
 	// SummarizeThreshold is the context size, in tokens, at which a chat's
 	// older history is summarised before its next turn; 0 never summarises.
 	SummarizeThreshold int
-	// Notify tells the chat's user that a turn replied, failed or needs
-	// approval; nil for no notifications.
+	// Notify tells the chat's user that a turn replied, failed, needs approval
+	// or asks a question; nil for no notifications.
 	Notify func(chatID string, n push.Notification)
 }
 
@@ -211,8 +211,9 @@ func (r *Runner) notify(chatID, title, body string) {
 	}
 }
 
-// notifyApproval says which tools a paused turn asks to use. It leaves out
-// their arguments, since notifications show on lock screens.
+// notifyApproval says what a paused turn waits for: the agent's question, or
+// the tools it asks to use. It leaves out the tools' arguments, since
+// notifications show on lock screens.
 func (r *Runner) notifyApproval(ctx context.Context, chatID string, bot domain.Bot) {
 	title := bot.Name + " needs your approval"
 	pending, err := r.opts.Store.PendingApprovals(ctx, chatID)
@@ -227,6 +228,14 @@ func (r *Runner) notifyApproval(ctx context.Context, chatID string, bot domain.B
 	}
 	var names []string
 	for _, a := range pending {
+		if a.Tool == tools.AskUserName {
+			var q tools.AskUserInput
+			if err := json.Unmarshal([]byte(a.Arguments), &q); err != nil {
+				slog.Warn("reading a question to notify about", "approval", a.ID, "err", err)
+			}
+			r.notify(chatID, bot.Name+" has a question", q.Question)
+			return
+		}
 		if !slices.Contains(names, a.Tool) {
 			names = append(names, a.Tool)
 		}

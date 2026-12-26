@@ -167,7 +167,7 @@
   The page only streams while visible, so a chat's subscribers are the people looking at it.
 - **Push notifications** (`internal/push`): Web Push (VAPID, `webpush-go`), so one implementation covers Android, iOS
   (only for web apps installed to the Home Screen) and desktop browsers.
-  - The turn runner notifies when a turn replies, fails or awaits approval, unless the chat has event stream subscribers
+  - The turn runner notifies when a turn replies, fails, awaits approval or asks a question (`ask_user`), unless the chat has event stream subscribers
     (`Hub.Watched`). Someone looking at the chat on any device silences it on all of them. Approval notifications name
     the tools but not their arguments, since they show on lock screens.
   - `push_subscriptions` has a row per device (keyed by endpoint), owned by a user. Rows the push service answers 404 or

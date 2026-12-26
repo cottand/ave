@@ -6,6 +6,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/cottand/ave/internal/agent/tools"
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
 	"github.com/cottand/ave/internal/push"
@@ -63,6 +64,18 @@ func TestAnsweredApprovalDoesNotNotify(t *testing.T) {
 	got := f.notifications()
 	f.runner.notifyApproval(t.Context(), f.chat.ID, domain.Bot{Name: "Bot"})
 	if len(*got) != 0 {
+		t.Fatalf("notifications = %+v", *got)
+	}
+}
+
+func TestNotifiesQuestion(t *testing.T) {
+	f := toolSetup(t, callThenEcho(tools.AskUserName, `{"question":"Which colour?","choices":["red","blue"]}`))
+	got := f.notifications()
+	f.start(t)
+	f.send(t, "paint it")
+	f.runner.Wait()
+	want := push.Notification{Title: "Bot has a question", Body: "Which colour?"}
+	if len(*got) != 1 || (*got)[0] != want {
 		t.Fatalf("notifications = %+v", *got)
 	}
 }
