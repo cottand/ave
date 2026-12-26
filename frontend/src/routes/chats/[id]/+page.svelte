@@ -23,6 +23,7 @@
 		type Wakeup
 	} from '#lib/api.ts';
 	import { clock, relativeTime } from '#lib/clock.svelte.ts';
+	import { clearNotifications, detachPush } from '#lib/push.ts';
 	import * as Bubble from '#lib/components/ui/bubble/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
@@ -40,6 +41,7 @@
 	import TodoList from './todo-list.svelte';
 	import BrowserView from './browser-view.svelte';
 	import Composer from './composer.svelte';
+	import PushToggle from './push-toggle.svelte';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -74,18 +76,26 @@
 			});
 			alive();
 		};
-		connect();
-
-		// Phones suspend background tabs and installed apps; catch up when
-		// shown again.
-		const onVisible = () => {
-			if (document.visibilityState === 'visible') invalidate('app:chat');
-		};
-		document.addEventListener('visibilitychange', onVisible);
-		return () => {
+		const disconnect = () => {
 			clearTimeout(watchdog);
 			events?.close();
-			document.removeEventListener('visibilitychange', onVisible);
+		};
+
+		// Only stream while shown: the server sends push notifications about
+		// chats nobody streams. Connecting again catches up.
+		const onVisibility = () => {
+			if (document.visibilityState === 'visible') {
+				connect();
+				clearNotifications(chatId);
+			} else {
+				disconnect();
+			}
+		};
+		onVisibility();
+		document.addEventListener('visibilitychange', onVisibility);
+		return () => {
+			disconnect();
+			document.removeEventListener('visibilitychange', onVisibility);
 		};
 	});
 
@@ -99,7 +109,10 @@
 		}
 	}
 
-	function switchUser() {
+	let pushHint = $state('');
+
+	async function switchUser() {
+		await detachPush();
 		forgetName();
 		goto('/');
 	}
@@ -205,6 +218,7 @@
 								Browser
 							</Button>
 						{/if}
+						<PushToggle {chatId} bind:hint={pushHint} />
 						{#if data.chat.user}
 							<div class="text-muted-foreground text-xs">
 								{data.chat.user.name} ·
@@ -215,6 +229,9 @@
 						{/if}
 					</div>
 				</div>
+				{#if pushHint}
+					<p class="text-muted-foreground pt-1 text-xs" role="status">{pushHint}</p>
+				{/if}
 				{#if data.rules.length > 0}
 					<div class="text-muted-foreground flex flex-wrap items-center gap-1.5 pt-1 text-xs">
 						Always allowed here:

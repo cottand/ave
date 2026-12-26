@@ -24,6 +24,7 @@ import (
 	"github.com/cottand/ave/internal/config"
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
+	"github.com/cottand/ave/internal/push"
 	"github.com/cottand/ave/internal/sandbox"
 	"github.com/cottand/ave/internal/sandbox/sprites"
 	"github.com/cottand/ave/internal/server"
@@ -85,6 +86,13 @@ var serveCmd = &cobra.Command{
 			bots[info.Kind] = bot
 		}
 
+		pushKeys, err := push.EnsureKeys(ctx, st)
+		if err != nil {
+			return fmt.Errorf("loading push keys: %w", err)
+		}
+		notifier := &push.Notifier{Store: st, Keys: pushKeys, Subject: cfg.Push.Subject, Watching: hub.Watched}
+		defer notifier.Wait()
+
 		runner := turns.New(turns.Options{
 			Store:              st,
 			Agents:             agents,
@@ -93,6 +101,7 @@ var serveCmd = &cobra.Command{
 			Timeout:            cfg.Agent.Timeout,
 			Checkpoints:        st.Checkpoints(),
 			SummarizeThreshold: cfg.Agent.Summarize.ThresholdTokens,
+			Notify:             notifier.Notify,
 		})
 		if err := runner.Start(ctx); err != nil {
 			return fmt.Errorf("starting turn runner: %w", err)
@@ -106,6 +115,7 @@ var serveCmd = &cobra.Command{
 			Addr: cfg.Listen.Addr(),
 			Handler: server.New(server.Options{
 				Dev: dev, Store: st, Turns: runner, Hub: hub, Agents: agents, Sandbox: provider, Lease: lease,
+				PushPublicKey: pushKeys.Public,
 			}),
 			// Request contexts end on shutdown so long-lived event streams close.
 			BaseContext: func(net.Listener) context.Context { return ctx },

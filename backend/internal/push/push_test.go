@@ -1,0 +1,262 @@
+package push
+
+import (
+	"bytes"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/hkdf"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/cottand/ave/internal/config"
+	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/store"
+)
+
+// device is a browser with a subscription: it can decrypt what it is sent.
+type device struct {
+	key  *ecdh.PrivateKey
+	auth []byte
+}
+
+func newDevice(t *testing.T) device {
+	t.Helper()
+	key, err := ecdh.P256().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := make([]byte, 16)
+	_, _ = rand.Read(auth)
+	return device{key: key, auth: auth}
+}
+
+func (d device) subscription(endpoint, userID string) domain.PushSubscription {
+	return domain.PushSubscription{
+		Endpoint: endpoint,
+		UserID:   userID,
+		P256dh:   base64.RawURLEncoding.EncodeToString(d.key.PublicKey().Bytes()),
+		Auth:     base64.RawURLEncoding.EncodeToString(d.auth),
+	}
+}
+
+// decrypt reads an aes128gcm body as RFC 8291 has browsers do it.
+func (d device) decrypt(t *testing.T, body []byte) payload {
+	t.Helper()
+	salt, sender, sealed := body[:16], body[21:21+65], body[21+65:]
+	pub, err := ecdh.P256().NewPublicKey(sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := d.key.ECDH(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := "WebPush: info\x00" + string(d.key.PublicKey().Bytes()) + string(sender)
+	ikm, _ := hkdf.Key(sha256.New, secret, d.auth, info, 32)
+	key, _ := hkdf.Key(sha256.New, ikm, salt, "Content-Encoding: aes128gcm\x00", 16)
+	nonce, _ := hkdf.Key(sha256.New, ikm, salt, "Content-Encoding: nonce\x00", 12)
+	block, _ := aes.NewCipher(key)
+	gcm, _ := cipher.NewGCM(block)
+	plain, err := gcm.Open(nil, nonce, sealed, nil)
+	if err != nil {
+		t.Fatalf("decrypting: %v", err)
+	}
+	var p payload
+	if err := json.Unmarshal(bytes.TrimSuffix(bytes.TrimRight(plain, "\x00"), []byte{2}), &p); err != nil {
+		t.Fatalf("payload %q: %v", plain, err)
+	}
+	return p
+}
+
+// service stands in for the push services, answering by endpoint path.
+type service struct {
+	mu     sync.Mutex
+	status map[string]int
+	got    map[string][]byte
+	header http.Header
+}
+
+func (s *service) RoundTrip(r *http.Request) (*http.Response, error) {
+	body, _ := io.ReadAll(r.Body)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.got == nil {
+		s.got = map[string][]byte{}
+	}
+	s.got[r.URL.Path] = body
+	s.header = r.Header
+	status := s.status[r.URL.Path]
+	if status == 0 {
+		status = http.StatusCreated
+	}
+	return &http.Response{StatusCode: status, Status: http.StatusText(status), Body: http.NoBody, Request: r}, nil
+}
+
+func setup(t *testing.T, svc *service) (*Notifier, *store.Store, domain.Chat) {
+	t.Helper()
+	st, err := store.Open(config.Database{Path: filepath.Join(t.TempDir(), "ave.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_, chat, err := st.Login(t.Context(), "nico")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := EnsureKeys(t.Context(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Notifier{Store: st, Keys: keys, Subject: "https://example.com", Client: &http.Client{Transport: svc}}, st, chat
+}
+
+func save(t *testing.T, st *store.Store, subs ...domain.PushSubscription) {
+	t.Helper()
+	for _, sub := range subs {
+		if err := st.SavePushSubscription(t.Context(), sub); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestNotifiesOwnersDevices(t *testing.T) {
+	svc := &service{}
+	n, st, chat := setup(t, svc)
+	other, _, err := st.Login(t.Context(), "someone else")
+	if err != nil {
+		t.Fatal(err)
+	}
+	android, iphone, theirs := newDevice(t), newDevice(t), newDevice(t)
+	save(t, st,
+		android.subscription("https://fcm.googleapis.com/fcm/send/android", chat.UserID),
+		iphone.subscription("https://web.push.apple.com/iphone", chat.UserID),
+		theirs.subscription("https://web.push.apple.com/theirs", other.ID),
+	)
+
+	n.Notify(chat.ID, Notification{Title: "Claude", Body: "All **done**, see [the log](https://x.test)."})
+	n.Wait()
+
+	if len(svc.got) != 2 {
+		t.Fatalf("pushed to %d devices, want the owner's 2", len(svc.got))
+	}
+	want := payload{Title: "Claude", Body: "All done, see the log.", URL: "/chats/" + chat.ID}
+	if got := android.decrypt(t, svc.got["/fcm/send/android"]); got != want {
+		t.Errorf("android got %+v", got)
+	}
+	if got := iphone.decrypt(t, svc.got["/iphone"]); got != want {
+		t.Errorf("iphone got %+v", got)
+	}
+	if auth := svc.header.Get("Authorization"); !strings.HasPrefix(auth, "vapid t=") || !strings.Contains(auth, "k="+n.Keys.Public) {
+		t.Errorf("authorization = %q", auth)
+	}
+	if svc.header.Get("Urgency") != "high" || svc.header.Get("TTL") != "86400" {
+		t.Errorf("headers = %v", svc.header)
+	}
+}
+
+func TestSkipsWatchedChats(t *testing.T) {
+	svc := &service{}
+	n, st, chat := setup(t, svc)
+	save(t, st, newDevice(t).subscription("https://web.push.apple.com/a", chat.UserID))
+	n.Watching = func(id string) bool { return id == chat.ID }
+	n.Notify(chat.ID, Notification{Title: "Claude"})
+	n.Wait()
+	if len(svc.got) != 0 {
+		t.Fatal("a chat on screen should not notify")
+	}
+}
+
+func TestForgetsExpiredDevices(t *testing.T) {
+	svc := &service{status: map[string]int{"/gone": http.StatusGone, "/busy": http.StatusTooManyRequests}}
+	n, st, chat := setup(t, svc)
+	for _, path := range []string{"gone", "busy", "ok"} {
+		save(t, st, newDevice(t).subscription("https://web.push.apple.com/"+path, chat.UserID))
+	}
+	n.Notify(chat.ID, Notification{Title: "Claude"})
+	n.Wait()
+
+	subs, err := st.ChatPushSubscriptions(context.Background(), chat.ID)
+	if err != nil || len(subs) != 2 {
+		t.Fatalf("subscriptions = %v, %v, want all but the gone one", subs, err)
+	}
+	for _, s := range subs {
+		if strings.HasSuffix(s.Endpoint, "gone") {
+			t.Error("the expired subscription was kept")
+		}
+	}
+}
+
+func TestDeviceMovesToNewUser(t *testing.T) {
+	_, st, chat := setup(t, &service{})
+	other, otherChat, err := st.Login(t.Context(), "someone else")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newDevice(t)
+	save(t, st, d.subscription("https://web.push.apple.com/a", chat.UserID), d.subscription("https://web.push.apple.com/a", other.ID))
+	if subs, _ := st.ChatPushSubscriptions(t.Context(), chat.ID); len(subs) != 0 {
+		t.Errorf("the previous user still has %d devices", len(subs))
+	}
+	if subs, _ := st.ChatPushSubscriptions(t.Context(), otherChat.ID); len(subs) != 1 {
+		t.Errorf("the new user has %d devices, want 1", len(subs))
+	}
+}
+
+func TestKeysAreStable(t *testing.T) {
+	n, st, _ := setup(t, &service{})
+	again, err := EnsureKeys(t.Context(), st)
+	if err != nil || again != n.Keys {
+		t.Fatalf("keys changed: %v", err)
+	}
+}
+
+func TestValidateSubscription(t *testing.T) {
+	d := newDevice(t)
+	for endpoint, ok := range map[string]bool{
+		"https://fcm.googleapis.com/fcm/send/x":             true,
+		"https://web.push.apple.com/x":                      true,
+		"https://updates.push.services.mozilla.com/wpush/x": true,
+		"https://wns2-par02p.notify.windows.com/w/?token=x": true,
+		"http://fcm.googleapis.com/x":                       false,
+		"https://fcm.googleapis.com:8443/x":                 false,
+		"https://fcm.googleapis.com@127.0.0.1/x":            false,
+		"https://evilpush.apple.com/x":                      false,
+		"https://fcm.googleapis.com.evil.test/x":            false,
+		"https://169.254.169.254/latest":                    false,
+		"":                                                  false,
+	} {
+		if err := ValidateSubscription(d.subscription(endpoint, "")); (err == nil) != ok {
+			t.Errorf("%q: %v", endpoint, err)
+		}
+	}
+	bad := d.subscription("https://web.push.apple.com/x", "")
+	bad.Auth = "short"
+	if ValidateSubscription(bad) == nil {
+		t.Error("accepted a bad auth secret")
+	}
+}
+
+func TestPreview(t *testing.T) {
+	for in, want := range map[string]string{
+		"## Title\n\nSome `code` and **bold**": "Title Some code and bold",
+		"2 * 3 # not a heading":                "2 * 3 # not a heading",
+		strings.Repeat("é", 300):               strings.Repeat("é", maxBodyRunes-1) + "…",
+	} {
+		if got := preview(in); got != want {
+			t.Errorf("preview(%q) = %q", in, got)
+		}
+	}
+}
