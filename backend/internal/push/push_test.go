@@ -174,6 +174,30 @@ func TestNotifiesOwnersDevices(t *testing.T) {
 	}
 }
 
+// Android devices don't get messages padded to webpush's default of 4096 bytes.
+// 2820 is the limit web-push-php keeps to for them.
+func TestMessagesAreSmallEnoughForAndroid(t *testing.T) {
+	svc := &service{}
+	n, st, chat := setup(t, svc)
+	d := newDevice(t)
+	save(t, st, d.subscription("https://fcm.googleapis.com/a", chat.UserID))
+	// "<" takes the most bytes in JSON, as \u003c.
+	for _, body := range []string{"hi", strings.Repeat("<", 1000), strings.Repeat("🔔", 1000)} {
+		n.Notify(chat.ID, Notification{Title: "Claude needs your approval", Body: body})
+		n.Wait()
+		sent := svc.got["/a"]
+		if got := d.decrypt(t, sent); got.Body != preview(body) {
+			t.Errorf("got %q", got.Body)
+		}
+		if len(sent) > 2820 {
+			t.Errorf("a %d byte message was sent as %d bytes", len(body), len(sent))
+		}
+		if body == "hi" && len(sent) > 300 {
+			t.Errorf("a short message was padded to %d bytes", len(sent))
+		}
+	}
+}
+
 func TestSkipsWatchedChats(t *testing.T) {
 	svc := &service{}
 	n, st, chat := setup(t, svc)

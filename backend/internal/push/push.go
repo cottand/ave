@@ -33,6 +33,9 @@ const (
 	// says it is gone. FCM does so now and then in a subscription's first
 	// seconds, and then accepts it.
 	settling = time.Minute
+	// recordOverhead is what encryption adds to a payload: 86 bytes of header,
+	// a delimiter and a 16 byte tag.
+	recordOverhead = 86 + 1 + 16
 	// maxBodyRunes keeps payloads well under the 4 KB push services accept.
 	maxBodyRunes = 240
 )
@@ -170,9 +173,13 @@ func (n *Notifier) sendTo(ctx context.Context, sub domain.PushSubscription, p pa
 		Endpoint: sub.Endpoint,
 		Keys:     webpush.Keys{P256dh: sub.P256dh, Auth: sub.Auth},
 	}, &webpush.Options{
-		HTTPClient:      cmp.Or(n.Client, defaultClient),
-		Subscriber:      strings.TrimPrefix(n.Subject, "mailto:"),
-		TTL:             int(ttl.Seconds()),
+		HTTPClient: cmp.Or(n.Client, defaultClient),
+		Subscriber: strings.TrimPrefix(n.Subject, "mailto:"),
+		TTL:        int(ttl.Seconds()),
+		// Without a size, webpush pads every message to 4096 bytes, which
+		// Android doesn't get: Firefox's service refuses them, and Chrome is
+		// reported to drop them silently. This fits the message, unpadded.
+		RecordSize:      uint32(len(body) + recordOverhead),
 		Urgency:         webpush.UrgencyHigh,
 		VAPIDPublicKey:  n.Keys.Public,
 		VAPIDPrivateKey: n.Keys.Private,

@@ -58,5 +58,7 @@ The bell in a chat's header turns on push notifications for that device: for rep
 requests and questions, while nobody has the chat on screen.
 
 - ave must be served over HTTPS (or `localhost`), and the server must be able to reach the browsers' push services.
+- Notifications are encrypted so that push services can't read them. To keep that true against future quantum computers,
+  serve ave through a proxy with the `X25519MLKEM768` key exchange (e.g. Caddy 2.10+, or nginx with OpenSSL 3.5+).
 - Android: works in the browser or installed.
 - iOS and iPadOS (16.4 or later): add ave to the Home Screen first (Share → Add to Home Screen) and open it from there.

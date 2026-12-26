@@ -178,6 +178,13 @@
     database is recreated, a device subscribes again the next time it opens a chat.
   - The browser's own subscription is what says notifications are on for a device (`src/lib/push.ts`). Opening a chat
     registers it again for the chat's owner, which also covers switching users.
+  - Encryption is the browsers' standard, RFC 8291: ECDH on P-256 and a 16 byte secret, through HKDF-SHA-256, to
+    AES-128-GCM. Browsers support nothing else yet; a post-quantum replacement is an early IETF draft
+    (`draft-thomson-webpush-hpke`). ECDH alone would fall to a quantum computer, but the secret is mixed in too, and only
+    the device and ave have it: it reaches ave when the device subscribes, never the push service. So what matters is that
+    the HTTPS in front of ave has a post-quantum key exchange. ave's own connections to push services offer one
+    (`X25519MLKEM768`, Go's default, so don't set `CurvePreferences`).
+  - Messages aren't padded, since padded ones don't reach Android. Push services can tell how long a notification is.
   - The service worker (`src/service-worker`) only shows notifications and handles taps; it caches nothing. It must show
     every push, since iOS revokes subscriptions after silent ones.
 - **Frontend**: SvelteKit 3 SPA (adapter-static, `ssr = false`). Config lives in `vite.config.ts` (there is no
