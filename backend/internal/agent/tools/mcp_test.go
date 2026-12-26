@@ -47,7 +47,7 @@ func testMCPServer(url string) domain.ChatMCPServer {
 func TestConnectMCP(t *testing.T) {
 	ctx := t.Context()
 	srv := testMCPServer(mcpTestServer(t))
-	tools, closeFn, err := ConnectMCP(ctx, srv, testSecret)
+	tools, closeFn, err := ConnectMCP(ctx, srv, testSecret, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestConnectMCP(t *testing.T) {
 func TestMCPToolCalls(t *testing.T) {
 	ctx := t.Context()
 	srv := testMCPServer(mcpTestServer(t))
-	tools, closeFn, err := ConnectMCP(ctx, srv, testSecret)
+	tools, closeFn, err := ConnectMCP(ctx, srv, testSecret, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestMCPAllowlistAndFailures(t *testing.T) {
 	url := mcpTestServer(t)
 	srv := testMCPServer(url)
 	srv.AllowedTools = []string{"whoami"}
-	tools, closeFn, err := ConnectMCP(ctx, srv, testSecret)
+	tools, closeFn, err := ConnectMCP(ctx, srv, testSecret, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,11 +102,11 @@ func TestMCPAllowlistAndFailures(t *testing.T) {
 		t.Fatalf("only allowed tools should be offered, got %d", len(tools))
 	}
 
-	if _, _, err := ConnectMCP(ctx, testMCPServer(url), "wrong"); err == nil {
+	if _, _, err := ConnectMCP(ctx, testMCPServer(url), "wrong", nil); err == nil {
 		t.Fatal("a wrong token should fail to connect")
 	}
 	bad := testMCPServer("http://127.0.0.1:1/mcp")
-	if _, _, err := ConnectMCP(ctx, bad, testSecret); err == nil {
+	if _, _, err := ConnectMCP(ctx, bad, testSecret, nil); err == nil {
 		t.Fatal("an unreachable server should fail to connect")
 	}
 }

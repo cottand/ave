@@ -28,7 +28,8 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
   reload everything. Sending the steps themselves over SSE would be lighter.
 - **MCP follow-ups**:
   - encrypt `chat_secrets` values at rest (e.g. AES-GCM with a key from `AVE_SECRETS_KEY`);
-  - OAuth for servers that need it;
+  - OAuth: discovery from the `WWW-Authenticate` header and path-aware well-known URLs (mcp-go only tries the
+    server's origin), and the RFC 8707 `resource` parameter;
   - cache tool lists between turns instead of connecting to every server each turn;
   - show MCP tool results' non-text content (images, resources), which arrive as raw result JSON today.
 - **Delegate usage**: the helper agent's tokens aren't counted in the turn's usage.

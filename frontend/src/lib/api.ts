@@ -128,8 +128,14 @@ export type MCPServer = {
 	authHeader: string;
 	authPrefix: string;
 	secretId: string | null;
+	// oauth signs in with OAuth; the secret is then the client secret of
+	// oauthClientId, and both may be empty to register ave automatically.
+	oauth: boolean;
+	oauthClientId: string;
+	oauthScopes: string;
 	enabled: boolean;
 	allowedTools: string[];
+	signedIn: boolean;
 };
 
 // Wakeup makes the agent wake itself up in the chat at a cron.

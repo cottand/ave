@@ -9,7 +9,7 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 
-	let { chatId }: { chatId: string } = $props();
+	let { chatId, notice = null }: { chatId: string; notice?: { server: string; error?: string } | null } = $props();
 
 	type Draft = Omit<MCPServer, 'id' | 'headers'> & { id?: string; headers: { key: string; value: string }[] };
 
@@ -65,8 +65,12 @@
 					authHeader: 'Authorization',
 					authPrefix: 'Bearer ',
 					secretId: null,
+					oauth: false,
+					oauthClientId: '',
+					oauthScopes: '',
 					enabled: true,
-					allowedTools: []
+					allowedTools: [],
+					signedIn: false
 				};
 	}
 
@@ -96,6 +100,18 @@
 		}
 	}
 
+	// signIn sends the browser to the server's sign-in, which returns to the
+	// chat.
+	async function signIn(server: MCPServer) {
+		error = '';
+		try {
+			const { url } = await postJSON<{ url: string }>(`/api/chats/${chatId}/mcp/${server.id}/oauth`, {});
+			location.assign(url);
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		}
+	}
+
 	function toggleAllowed(name: string) {
 		if (!draft) return;
 		draft.allowedTools = draft.allowedTools.includes(name)
@@ -112,7 +128,7 @@
 			<Input bind:value={d.name} placeholder="name, e.g. github" aria-label="Name" />
 			<Input bind:value={d.url} placeholder="https://example.com/mcp" aria-label="URL" />
 		</div>
-		<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+		<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 			<Select.Root type="single" bind:value={d.transport}>
 				<Select.Trigger aria-label="Transport">{d.transport === 'sse' ? 'SSE' : 'Streamable HTTP'}</Select.Trigger>
 				<Select.Content>
@@ -120,24 +136,47 @@
 					<Select.Item value="sse" label="SSE">SSE</Select.Item>
 				</Select.Content>
 			</Select.Root>
+			<Select.Root type="single" value={d.oauth ? 'oauth' : 'secret'} onValueChange={(v) => (d.oauth = v === 'oauth')}>
+				<Select.Trigger aria-label="Authentication">{d.oauth ? 'Sign in with OAuth' : 'Secret in a header'}</Select.Trigger>
+				<Select.Content>
+					<Select.Item value="secret" label="Secret in a header">Secret in a header</Select.Item>
+					<Select.Item value="oauth" label="Sign in with OAuth">Sign in with OAuth</Select.Item>
+				</Select.Content>
+			</Select.Root>
+		</div>
+		<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+			{#if d.oauth}
+				<Input bind:value={d.oauthClientId} placeholder="Client ID (optional)" aria-label="OAuth client ID" />
+			{/if}
 			<Select.Root
 				type="single"
 				value={d.secretId ?? 'none'}
 				onValueChange={(v) => (d.secretId = v === 'none' ? null : v)}
 			>
-				<Select.Trigger aria-label="Secret">{secretName(d.secretId) ?? 'No secret'}</Select.Trigger>
+				<Select.Trigger aria-label={d.oauth ? 'Client secret' : 'Secret'}>
+					{secretName(d.secretId) ?? (d.oauth ? 'No client secret' : 'No secret')}
+				</Select.Trigger>
 				<Select.Content>
-					<Select.Item value="none" label="No secret">No secret</Select.Item>
+					<Select.Item value="none" label="None">None</Select.Item>
 					{#each secrets ?? [] as secret (secret.id)}
 						<Select.Item value={secret.id} label={secret.name}>{secret.name}</Select.Item>
 					{/each}
 				</Select.Content>
 			</Select.Root>
-			<div class="flex gap-2">
-				<Input bind:value={d.authHeader} placeholder="Authorization" aria-label="Auth header" />
-				<Input bind:value={d.authPrefix} placeholder="Bearer " aria-label="Auth prefix" class="w-24" />
-			</div>
+			{#if d.oauth}
+				<Input bind:value={d.oauthScopes} placeholder="Scopes (optional)" aria-label="OAuth scopes" class="sm:col-span-2" />
+			{:else}
+				<div class="flex gap-2">
+					<Input bind:value={d.authHeader} placeholder="Authorization" aria-label="Auth header" />
+					<Input bind:value={d.authPrefix} placeholder="Bearer " aria-label="Auth prefix" class="w-24" />
+				</div>
+			{/if}
 		</div>
+		{#if d.oauth}
+			<p class="text-muted-foreground text-xs">
+				Leave the client ID empty to register ave with the server automatically. Save, then sign in from the list.
+			</p>
+		{/if}
 		{#each d.headers as header, i (i)}
 			<div class="flex gap-2">
 				<Input bind:value={header.key} placeholder="Header" aria-label="Header name" />
@@ -188,6 +227,13 @@
 		Connect MCP servers to give the agent their tools in this chat. Credentials go in secrets, which the agent never
 		sees.
 	</p>
+	{#if notice?.error}
+		<p class="text-destructive text-sm">
+			Couldn't sign in{notice.server ? ` to ${notice.server}` : ''}: {notice.error}
+		</p>
+	{:else if notice}
+		<p class="text-sm">Signed in to {notice.server}.</p>
+	{/if}
 	{#if error}
 		<p class="text-destructive text-sm">{error}</p>
 	{/if}
@@ -224,6 +270,11 @@
 									/>
 									on
 								</label>
+								{#if server.oauth}
+									<Button size="xs" variant={server.signedIn ? 'ghost' : 'secondary'} onclick={() => signIn(server)}>
+										{server.signedIn ? 'Sign in again' : 'Sign in'}
+									</Button>
+								{/if}
 								<Button size="xs" variant="ghost" disabled={tested[server.id]?.busy} onclick={() => test(server)}>Test</Button>
 								<button type="button" class="text-muted-foreground hover:text-foreground rounded p-1" aria-label="Edit" onclick={() => edit(server)}>
 									<PencilIcon class="size-3.5" />
@@ -237,6 +288,22 @@
 									<XIcon class="size-3.5" />
 								</button>
 							</div>
+							{#if server.oauth}
+								<span class="text-muted-foreground ps-6 text-xs">
+									{#if server.signedIn}
+										Signed in ·
+										<button
+											type="button"
+											class="hover:text-foreground underline underline-offset-4"
+											onclick={() => act(() => del(`/api/chats/${chatId}/mcp/${server.id}/oauth`, undefined))}
+										>
+											Sign out
+										</button>
+									{:else}
+										Not signed in: the agent can't use it yet.
+									{/if}
+								</span>
+							{/if}
 							{#if tested[server.id]?.busy}
 								<span class="text-muted-foreground ps-6 text-xs">Connecting…</span>
 							{:else if tested[server.id]?.error}

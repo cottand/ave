@@ -122,6 +122,25 @@
   - Tools are named `<server>__<tool>`. They're never read-only, so they follow the approval mode.
   - A server that fails to connect is left out and named in the turn's system prompt (`<mcp>` section).
   - Remote servers only: http is accepted only on loopback, for development.
+  - OAuth (`internal/agent/tools/mcpoauth.go`, on mcp-go's `transport.OAuthHandler`): a server with `oauth` set signs
+    in instead of sending its secret. The flow:
+    - **Discovery.** It finds its authorization server from the MCP server's origin: protected resource metadata,
+      then authorization server metadata, then default endpoints.
+    - **Client.** Without an `oauth_client_id` it registers ave dynamically, once per redirect URI. With one, the
+      server's secret is that client's secret.
+    - **Sign-in.** "Sign in" posts to `/api/chats/:id/mcp/:mcpId/oauth`, which stores a PKCE verifier and a state
+      (10 minutes, single use) and returns the authorization URL.
+    - **Callback.** The provider returns to the public `/api/oauth/callback`. It has no session, since the
+      `SameSite=Strict` cookie isn't sent from another site, so the state alone ties it to the sign-in. It trades the
+      code for tokens and redirects to `/chats/:id?mcp=<name>`, or adds `&mcp_error=`. The page then opens
+      Connections with the result.
+    - **Redirect URI.** It is the start request's `Origin` plus the callback path, so it follows however the browser
+      reaches ave.
+    - **Storage.** Tokens, the client and the sign-in in progress are in `chat_mcp_oauth`, in plain text like
+      secrets and never returned by the API.
+    - **Turns.** Each turn connects with a database-backed `TokenStore`, so refreshed tokens are kept. A server with
+      no usable sign-in is left out with "the user needs to sign in". Changing a server's URL, OAuth setting or
+      client ID signs it out.
 - **Summaries** (`turns.Runner.summarize`): each turn records the size of its last model call (`context_tokens`).
   Before a fresh turn, if the previous turn reached `agent.summarize.threshold_tokens` (default 500k) or failed for
   being too long, the turn's model summarises everything but the last 3 turns, folding in the previous summary

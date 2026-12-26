@@ -73,6 +73,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		&domain.ChatSummary{},
 		&domain.ChatSecret{},
 		&domain.ChatMCPServer{},
+		&domain.ChatMCPOAuth{},
 	)
 	if err != nil {
 		return err

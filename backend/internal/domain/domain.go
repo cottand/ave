@@ -377,11 +377,51 @@ type ChatMCPServer struct {
 	AuthHeader string  `gorm:"size:255;not null;default:'Authorization'"`
 	AuthPrefix string  `gorm:"size:255;not null;default:''"`
 	SecretID   *string `gorm:"size:64;index"`
-	Enabled    bool    `gorm:"not null;default:true"`
+	// OAuth signs in to the server with OAuth (its state is a ChatMCPOAuth)
+	// instead of sending the secret in AuthHeader. OAuthClientID is a client
+	// the user registered with the server, with its client secret in SecretID;
+	// empty registers one dynamically. OAuthScopes are space-separated.
+	OAuth         bool   `gorm:"column:oauth;not null;default:false"`
+	OAuthClientID string `gorm:"column:oauth_client_id;size:255;not null;default:''"`
+	OAuthScopes   string `gorm:"column:oauth_scopes;size:1024;not null;default:''"`
+	Enabled       bool   `gorm:"not null;default:true"`
 	// AllowedTools limits which of its tools the agent gets; empty is all.
 	AllowedTools []string `gorm:"type:text;serializer:json"`
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+}
+
+// ChatMCPOAuth is an OAuth MCP server's sign-in: the client ave uses, the
+// user's tokens, and a sign-in in progress. Like secrets, it is stored in
+// plain text for now and never returned by the API.
+type ChatMCPOAuth struct {
+	MCPServerID string `gorm:"primaryKey;size:64"`
+	ChatID      string `gorm:"size:64;not null;index"`
+	// ClientID and ClientSecret are the client ave signs in with, registered
+	// for RedirectURI.
+	ClientID     string `gorm:"size:255;not null;default:''"`
+	ClientSecret string `gorm:"type:text;not null;default:''"`
+	RedirectURI  string `gorm:"type:text;not null;default:''"`
+
+	AccessToken  string `gorm:"type:text;not null;default:''"`
+	TokenType    string `gorm:"size:32;not null;default:''"`
+	RefreshToken string `gorm:"type:text;not null;default:''"`
+	Scope        string `gorm:"type:text;not null;default:''"`
+	ExpiresAt    *time.Time
+
+	// State and CodeVerifier belong to a sign-in in progress, which the
+	// callback must complete before StateExpiresAt.
+	State          string `gorm:"size:128;not null;default:'';index"`
+	CodeVerifier   string `gorm:"size:255;not null;default:''"`
+	StateExpiresAt *time.Time
+	UpdatedAt      time.Time
+}
+
+func (ChatMCPOAuth) TableName() string { return "chat_mcp_oauth" }
+
+// SignedIn is whether the user has completed a sign-in.
+func (o ChatMCPOAuth) SignedIn() bool {
+	return o.AccessToken != "" || o.RefreshToken != ""
 }
 
 func (m *ChatSecret) BeforeCreate(*gorm.DB) error    { setID(&m.ID, SecretIDName); return nil }

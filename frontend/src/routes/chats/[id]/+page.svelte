@@ -9,7 +9,9 @@
 	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import MessageCircleDashedIcon from '@lucide/svelte/icons/message-circle-dashed';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { goto, invalidate } from '$app/navigation';
+	import { goto, invalidate, replaceState } from '$app/navigation';
+	import { page } from '$app/state';
+	import { onMount } from 'svelte';
 	import XIcon from '@lucide/svelte/icons/x';
 	import {
 		del,
@@ -117,6 +119,16 @@
 	let browserOpen = $state(false);
 	let memoryOpen = $state(false);
 	let connectionsOpen = $state(false);
+	let mcpNotice = $state<{ server: string; error?: string } | null>(null);
+
+	// An MCP server's sign-in returns here, saying how it went.
+	onMount(() => {
+		const params = page.url.searchParams;
+		if (!params.has('mcp') && !params.has('mcp_error')) return;
+		mcpNotice = { server: params.get('mcp') ?? '', error: params.get('mcp_error') ?? undefined };
+		connectionsOpen = true;
+		replaceState(page.url.pathname, page.state);
+	});
 
 	// The live view opens when the agent starts using the browser.
 	const browserSteps = $derived(
@@ -457,7 +469,7 @@
 		</Drawer.Header>
 		<div class="mx-auto flex min-h-0 w-full max-w-2xl flex-col px-4 pb-6">
 			{#if connectionsOpen}
-				<ConnectionsPanel {chatId} />
+				<ConnectionsPanel {chatId} notice={mcpNotice} />
 			{/if}
 		</div>
 	</Drawer.Content>

@@ -33,25 +33,35 @@ const (
 
 var unsafeToolChars = regexp.MustCompile(`[^A-Za-z0-9_-]`)
 
+// ErrMCPSignIn means an OAuth MCP server has no usable sign-in.
+var ErrMCPSignIn = errors.New("the user needs to sign in to this server from the Connections drawer")
+
 // ConnectMCP connects to an MCP server and returns its tools, named
 // <server>__<tool>, and a func that disconnects. secret is the value of the
-// server's secret, sent in its auth header.
-func ConnectMCP(ctx context.Context, srv domain.ChatMCPServer, secret string) ([]tool.BaseTool, func(), error) {
+// server's secret, sent in its auth header, unless oauth signs in instead.
+func ConnectMCP(ctx context.Context, srv domain.ChatMCPServer, secret string, oauth *transport.OAuthConfig) ([]tool.BaseTool, func(), error) {
 	headers := maps.Clone(srv.Headers)
 	if headers == nil {
 		headers = map[string]string{}
 	}
-	if secret != "" {
+	if secret != "" && oauth == nil {
 		headers[cmp.Or(srv.AuthHeader, "Authorization")] = srv.AuthPrefix + secret
 	}
 
 	var c *client.Client
 	var err error
-	switch srv.Transport {
-	case domain.MCPSSE:
+	switch {
+	case srv.Transport == domain.MCPSSE && oauth != nil:
+		c, err = client.NewOAuthSSEClient(srv.URL, *oauth, client.WithHeaders(headers))
+	case srv.Transport == domain.MCPSSE:
 		c, err = client.NewSSEMCPClient(srv.URL, client.WithHeaders(headers))
-	case domain.MCPStreamableHTTP:
-		c, err = client.NewStreamableHttpClient(srv.URL, transport.WithHTTPHeaders(headers), transport.WithHTTPTimeout(mcpCallTimeout))
+	case srv.Transport == domain.MCPStreamableHTTP:
+		opts := []transport.StreamableHTTPCOption{transport.WithHTTPHeaders(headers), transport.WithHTTPTimeout(mcpCallTimeout)}
+		if oauth != nil {
+			c, err = client.NewOAuthStreamableHttpClient(srv.URL, *oauth, opts...)
+		} else {
+			c, err = client.NewStreamableHttpClient(srv.URL, opts...)
+		}
 	default:
 		return nil, nil, fmt.Errorf("unknown transport %q", srv.Transport)
 	}
@@ -59,11 +69,17 @@ func ConnectMCP(ctx context.Context, srv domain.ChatMCPServer, secret string) ([
 		return nil, nil, err
 	}
 	closeClient := func() { _ = c.Close() }
+	signIn := func(err error) error {
+		if client.IsOAuthAuthorizationRequiredError(err) || errors.Is(err, transport.ErrOAuthAuthorizationRequired) {
+			return ErrMCPSignIn
+		}
+		return err
+	}
 
 	// The session lives for the whole turn; only setting it up is bounded.
 	if err := c.Start(ctx); err != nil {
 		closeClient()
-		return nil, nil, fmt.Errorf("connecting: %w", err)
+		return nil, nil, fmt.Errorf("connecting: %w", signIn(err))
 	}
 	setup, cancel := context.WithTimeout(ctx, mcpConnectWait)
 	defer cancel()
@@ -73,7 +89,7 @@ func ConnectMCP(ctx context.Context, srv domain.ChatMCPServer, secret string) ([
 	}})
 	if err != nil {
 		closeClient()
-		return nil, nil, fmt.Errorf("initialising: %w", err)
+		return nil, nil, fmt.Errorf("initialising: %w", signIn(err))
 	}
 	listed, err := mcpadapter.GetTools(setup, &mcpadapter.Config{Cli: c, ToolNameList: srv.AllowedTools})
 	if err != nil {
@@ -154,15 +170,36 @@ func ChatMCP(ctx context.Context, st *store.Store, chatID string) ([]tool.BaseTo
 }
 
 func connectChatServer(ctx context.Context, st *store.Store, srv domain.ChatMCPServer) ([]tool.BaseTool, func(), error) {
-	secret := ""
-	if srv.SecretID != nil {
-		sec, err := st.GetSecret(ctx, srv.ChatID, *srv.SecretID)
-		if err != nil {
-			return nil, nil, fmt.Errorf("loading its secret: %w", err)
-		}
-		secret = sec.Value
+	secret, err := serverSecret(ctx, st, srv)
+	if err != nil {
+		return nil, nil, err
 	}
-	return ConnectMCP(ctx, srv, secret)
+	if !srv.OAuth {
+		return ConnectMCP(ctx, srv, secret, nil)
+	}
+	o, err := st.MCPOAuth(ctx, srv.ChatID, srv.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !o.SignedIn() {
+		return nil, nil, ErrMCPSignIn
+	}
+	cfg := oauthConfig(srv, o, secret)
+	cfg.TokenStore = &mcpTokens{store: st, chatID: srv.ChatID, serverID: srv.ID}
+	return ConnectMCP(ctx, srv, secret, &cfg)
+}
+
+// serverSecret is the value of the server's secret: what its auth header
+// carries, or its OAuth client secret.
+func serverSecret(ctx context.Context, st *store.Store, srv domain.ChatMCPServer) (string, error) {
+	if srv.SecretID == nil {
+		return "", nil
+	}
+	sec, err := st.GetSecret(ctx, srv.ChatID, *srv.SecretID)
+	if err != nil {
+		return "", fmt.Errorf("loading its secret: %w", err)
+	}
+	return sec.Value, nil
 }
 
 // TestMCP connects to a chat's MCP server and lists its tools' names.

@@ -82,15 +82,22 @@ type mcpJSON struct {
 	AuthHeader   string              `json:"authHeader"`
 	AuthPrefix   string              `json:"authPrefix"`
 	SecretID     *string             `json:"secretId"`
+	OAuth        bool                `json:"oauth"`
+	OAuthClient  string              `json:"oauthClientId"`
+	OAuthScopes  string              `json:"oauthScopes"`
 	Enabled      bool                `json:"enabled"`
 	AllowedTools []string            `json:"allowedTools"`
+	// SignedIn is whether the user has signed in to an OAuth server; the
+	// server ignores it in requests.
+	SignedIn bool `json:"signedIn"`
 }
 
-func toMCPJSON(m domain.ChatMCPServer) mcpJSON {
+func toMCPJSON(m domain.ChatMCPServer, signedIn bool) mcpJSON {
 	return mcpJSON{
 		ID: m.ID, Name: m.Name, URL: m.URL, Transport: m.Transport, Headers: nonNilMap(m.Headers),
-		AuthHeader: m.AuthHeader, AuthPrefix: m.AuthPrefix, SecretID: m.SecretID, Enabled: m.Enabled,
-		AllowedTools: nonNil(m.AllowedTools),
+		AuthHeader: m.AuthHeader, AuthPrefix: m.AuthPrefix, SecretID: m.SecretID,
+		OAuth: m.OAuth, OAuthClient: m.OAuthClientID, OAuthScopes: m.OAuthScopes, Enabled: m.Enabled,
+		AllowedTools: nonNil(m.AllowedTools), SignedIn: m.OAuth && signedIn,
 	}
 }
 
@@ -101,9 +108,14 @@ func (h *handlers) chatMCPServers(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
+	signedIn, err := h.store.ChatMCPSignIns(c.Request.Context(), chatID)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
 	out := make([]mcpJSON, len(servers))
 	for i, s := range servers {
-		out[i] = toMCPJSON(s)
+		out[i] = toMCPJSON(s, signedIn[s.ID])
 	}
 	c.JSON(http.StatusOK, out)
 }
@@ -142,7 +154,8 @@ func (h *handlers) bindMCP(c *gin.Context, chatID string) (domain.ChatMCPServer,
 	return domain.ChatMCPServer{
 		ChatID: chatID, Name: req.Name, URL: u.String(), Transport: req.Transport, Headers: req.Headers,
 		AuthHeader: cmp.Or(strings.TrimSpace(req.AuthHeader), "Authorization"), AuthPrefix: req.AuthPrefix,
-		SecretID: req.SecretID, Enabled: req.Enabled, AllowedTools: req.AllowedTools,
+		SecretID: req.SecretID, OAuth: req.OAuth, OAuthClientID: strings.TrimSpace(req.OAuthClient),
+		OAuthScopes: strings.Join(strings.Fields(req.OAuthScopes), " "), Enabled: req.Enabled, AllowedTools: req.AllowedTools,
 	}, true
 }
 
@@ -170,6 +183,13 @@ func (h *handlers) updateMCPServer(c *gin.Context) {
 		return
 	}
 	m.ID, m.CreatedAt = existing.ID, existing.CreatedAt
+	// A sign-in is for one server and client: changing either signs out.
+	if existing.URL != m.URL || existing.OAuth != m.OAuth || existing.OAuthClientID != m.OAuthClientID {
+		if err := h.store.DeleteMCPOAuth(c.Request.Context(), chatID, m.ID); err != nil {
+			internalError(c, err)
+			return
+		}
+	}
 	h.saveMCP(c, &m, http.StatusOK)
 }
 
@@ -178,11 +198,89 @@ func (h *handlers) saveMCP(c *gin.Context, m *domain.ChatMCPServer, status int) 
 	switch {
 	case errors.Is(err, store.ErrMCPExists):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+		return
 	case err != nil:
 		internalError(c, err)
-	default:
-		c.JSON(status, toMCPJSON(*m))
+		return
 	}
+	o, err := h.store.MCPOAuth(c.Request.Context(), m.ChatID, m.ID)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	c.JSON(status, toMCPJSON(*m, o.SignedIn()))
+}
+
+// startMCPOAuth begins signing in to an OAuth MCP server, returning the URL
+// the browser goes to. The server's sign-in returns to oauthCallback.
+func (h *handlers) startMCPOAuth(c *gin.Context) {
+	m, err := h.store.GetMCPServer(c.Request.Context(), c.Param("id"), c.Param("mcpId"))
+	if errors.Is(err, store.ErrMCPNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	} else if err != nil {
+		internalError(c, err)
+		return
+	}
+	if !m.OAuth {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "this server doesn't use OAuth"})
+		return
+	}
+	authURL, err := tools.StartMCPOAuth(c.Request.Context(), h.store, m, publicOrigin(c)+oauthCallbackPath)
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"url": authURL})
+}
+
+func (h *handlers) signOutMCP(c *gin.Context) {
+	if err := h.store.DeleteMCPOAuth(c.Request.Context(), c.Param("id"), c.Param("mcpId")); err != nil {
+		internalError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+const oauthCallbackPath = "/api/oauth/callback"
+
+// oauthCallback is where an MCP server's sign-in sends the browser back. It
+// needs no session, since the browser arrives from another site without
+// ave's SameSite cookie: the single-use state ties it to the sign-in a
+// signed-in user started. It then returns to the chat, saying how it went.
+func (h *handlers) oauthCallback(c *gin.Context) {
+	ctx := c.Request.Context()
+	var srv domain.ChatMCPServer
+	var err error
+	if denied := c.Query("error"); denied != "" {
+		srv, _ = tools.AbandonMCPOAuth(ctx, h.store, c.Query("state"))
+		err = errors.New("the sign-in was refused: " + cmp.Or(c.Query("error_description"), denied))
+	} else {
+		srv, err = tools.FinishMCPOAuth(ctx, h.store, c.Query("state"), c.Query("code"))
+	}
+	target, q := "/", url.Values{}
+	if srv.ChatID != "" {
+		target = "/chats/" + srv.ChatID
+		q.Set("mcp", srv.Name)
+	}
+	if err != nil {
+		q.Set("mcp_error", err.Error())
+	}
+	c.Header("Referrer-Policy", "no-referrer")
+	c.Redirect(http.StatusSeeOther, target+"?"+q.Encode())
+}
+
+// publicOrigin is ave's origin as the browser sees it: the request's Origin,
+// which reverse proxies keep, or else its scheme and host.
+func publicOrigin(c *gin.Context) string {
+	if o := c.GetHeader("Origin"); o != "" && o != "null" {
+		return o
+	}
+	scheme := "http"
+	if c.Request.TLS != nil || strings.EqualFold(c.GetHeader("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	return scheme + "://" + c.Request.Host
 }
 
 func (h *handlers) deleteMCPServer(c *gin.Context) {

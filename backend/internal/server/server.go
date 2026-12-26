@@ -74,6 +74,7 @@ func (h *handlers) routes(r *gin.Engine) {
 	api.GET("/signup", h.signupStatus)
 	api.POST("/signup", h.signup)
 	api.POST("/logout", h.logout)
+	api.GET("/oauth/callback", h.oauthCallback)
 
 	signedIn := api.Group("", h.requireUser)
 	signedIn.GET("/me", h.me)
@@ -102,6 +103,8 @@ func (h *handlers) routes(r *gin.Engine) {
 	chat.PUT("/mcp/:mcpId", h.updateMCPServer)
 	chat.DELETE("/mcp/:mcpId", h.deleteMCPServer)
 	chat.POST("/mcp/:mcpId/test", h.testMCPServer)
+	chat.POST("/mcp/:mcpId/oauth", h.startMCPOAuth)
+	chat.DELETE("/mcp/:mcpId/oauth", h.signOutMCP)
 	chat.GET("/memory", h.chatMemory)
 	chat.POST("/memory", h.addMemory)
 	chat.PUT("/memory/:memoryId", h.updateMemory)

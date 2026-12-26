@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/cottand/ave/internal/domain"
 )
@@ -94,12 +96,87 @@ func (s *Store) SaveMCPServer(ctx context.Context, m *domain.ChatMCPServer) erro
 	return err
 }
 
+// DeleteMCPServer deletes an MCP server with its OAuth sign-in.
 func (s *Store) DeleteMCPServer(ctx context.Context, chatID, mcpID string) error {
-	res := s.db.WithContext(ctx).Where("chat_id = ? AND id = ?", chatID, mcpID).Delete(&domain.ChatMCPServer{})
-	if res.Error == nil && res.RowsAffected == 0 {
-		return ErrMCPNotFound
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Where("chat_id = ? AND id = ?", chatID, mcpID).Delete(&domain.ChatMCPServer{})
+		if res.Error == nil && res.RowsAffected == 0 {
+			return ErrMCPNotFound
+		}
+		if res.Error != nil {
+			return res.Error
+		}
+		return tx.Where("mcp_server_id = ?", mcpID).Delete(&domain.ChatMCPOAuth{}).Error
+	})
+}
+
+var ErrOAuthStateInvalid = errors.New("this sign-in link is unknown or has expired; start the sign-in again")
+
+// MCPOAuth is an MCP server's OAuth sign-in; a server that has none gets an
+// empty one for it.
+func (s *Store) MCPOAuth(ctx context.Context, chatID, mcpID string) (domain.ChatMCPOAuth, error) {
+	var o domain.ChatMCPOAuth
+	err := s.db.WithContext(ctx).Where("chat_id = ? AND mcp_server_id = ?", chatID, mcpID).First(&o).Error
+	if isNotFound(err) {
+		return domain.ChatMCPOAuth{MCPServerID: mcpID, ChatID: chatID}, nil
 	}
-	return res.Error
+	return o, err
+}
+
+// ChatMCPSignIns reports which of a chat's servers the user has signed in to.
+func (s *Store) ChatMCPSignIns(ctx context.Context, chatID string) (map[string]bool, error) {
+	var rows []domain.ChatMCPOAuth
+	err := s.db.WithContext(ctx).Select("mcp_server_id", "access_token", "refresh_token").
+		Where("chat_id = ?", chatID).Find(&rows).Error
+	out := make(map[string]bool, len(rows))
+	for _, o := range rows {
+		out[o.MCPServerID] = o.SignedIn()
+	}
+	return out, err
+}
+
+func (s *Store) SaveMCPOAuth(ctx context.Context, o *domain.ChatMCPOAuth) error {
+	o.UpdatedAt = time.Now().UTC()
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(o).Error
+}
+
+// TakeMCPOAuthState returns the sign-in in progress with this state and ends
+// it, so a state is only ever used once.
+func (s *Store) TakeMCPOAuthState(ctx context.Context, state string, now time.Time) (domain.ChatMCPOAuth, error) {
+	var o domain.ChatMCPOAuth
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if state == "" {
+			return ErrOAuthStateInvalid
+		}
+		if err := tx.Where("state = ?", state).First(&o).Error; err != nil {
+			if isNotFound(err) {
+				return ErrOAuthStateInvalid
+			}
+			return err
+		}
+		if err := tx.Model(&domain.ChatMCPOAuth{}).Where("mcp_server_id = ?", o.MCPServerID).
+			Updates(map[string]any{"state": "", "code_verifier": "", "state_expires_at": nil}).Error; err != nil {
+			return err
+		}
+		if o.StateExpiresAt == nil || !o.StateExpiresAt.After(now) {
+			return ErrOAuthStateInvalid
+		}
+		return nil
+	})
+	return o, err
+}
+
+// SetMCPTokens replaces an MCP server's OAuth tokens.
+func (s *Store) SetMCPTokens(ctx context.Context, mcpID, accessToken, tokenType, refreshToken, scope string, expires *time.Time) error {
+	return s.db.WithContext(ctx).Model(&domain.ChatMCPOAuth{}).Where("mcp_server_id = ?", mcpID).Updates(map[string]any{
+		"access_token": accessToken, "token_type": tokenType, "refresh_token": refreshToken, "scope": scope,
+		"expires_at": expires, "updated_at": time.Now().UTC(),
+	}).Error
+}
+
+// DeleteMCPOAuth signs out of an MCP server and forgets its client.
+func (s *Store) DeleteMCPOAuth(ctx context.Context, chatID, mcpID string) error {
+	return s.db.WithContext(ctx).Where("chat_id = ? AND mcp_server_id = ?", chatID, mcpID).Delete(&domain.ChatMCPOAuth{}).Error
 }
 
 func isUniqueViolation(err error) bool {
