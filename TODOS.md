@@ -67,6 +67,8 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
   - approve or deny from the notification (action buttons, which iOS doesn't show);
   - choose what notifies (replies, approvals, only wakeups);
   - treat a visible but idle desktop tab as not watching;
+  - notice sooner when a watching device loses its network: its event stream looks open until TCP gives up, which
+    silences notifications meanwhile;
   - retry when a push service is busy or down;
   - an app icon badge with the unread count.
   - a small `notify` tool, for reminders the agent decides are worth a ping.

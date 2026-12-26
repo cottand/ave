@@ -33,14 +33,17 @@
 	};
 
 	async function toggle() {
-		if (hint) {
+		const instructions = hints[status] ?? '';
+		if (instructions && hint === instructions) {
+			// Tapping again dismisses them.
 			hint = '';
 			return;
 		}
 		if (status === 'needs-install') {
-			hint = hints[status] ?? '';
+			hint = instructions;
 			return;
 		}
+		hint = '';
 		busy = true;
 		try {
 			status = status === 'on' ? await disablePush() : await enablePush(chatId);

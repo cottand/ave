@@ -169,7 +169,7 @@ func (r *Runner) runNext(chatID string) bool {
 			return false
 		}
 		log.Info("turn awaiting approval", "approvals", len(res.Interrupted.Approvals))
-		r.notify(chatID, bot.Name+" needs your approval", r.approvalTools(saveCtx, turn))
+		r.notifyApproval(saveCtx, chatID, bot)
 		return true
 	}
 	var out store.TurnOutput
@@ -211,13 +211,19 @@ func (r *Runner) notify(chatID, title, body string) {
 	}
 }
 
-// approvalTools says which tools a paused turn asks to use. It leaves out
+// notifyApproval says which tools a paused turn asks to use. It leaves out
 // their arguments, since notifications show on lock screens.
-func (r *Runner) approvalTools(ctx context.Context, turn *domain.Turn) string {
-	pending, err := r.opts.Store.PendingApprovals(ctx, turn.ChatID)
+func (r *Runner) notifyApproval(ctx context.Context, chatID string, bot domain.Bot) {
+	title := bot.Name + " needs your approval"
+	pending, err := r.opts.Store.PendingApprovals(ctx, chatID)
 	if err != nil {
-		slog.Warn("loading approvals to notify about", "turn", turn.ID, "err", err)
-		return ""
+		slog.Warn("loading approvals to notify about", "chat", chatID, "err", err)
+		r.notify(chatID, title, "")
+		return
+	}
+	if len(pending) == 0 {
+		// Answered while the turn was pausing.
+		return
 	}
 	var names []string
 	for _, a := range pending {
@@ -225,11 +231,7 @@ func (r *Runner) approvalTools(ctx context.Context, turn *domain.Turn) string {
 			names = append(names, a.Tool)
 		}
 	}
-	if len(names) == 0 {
-		// Answered already.
-		return ""
-	}
-	return "It wants to use " + strings.Join(names, ", ")
+	r.notify(chatID, title, "It wants to use "+strings.Join(names, ", "))
 }
 
 // reply runs a turn, resuming it from its checkpoint when it was paused for

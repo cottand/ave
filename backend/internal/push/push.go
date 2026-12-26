@@ -5,6 +5,7 @@ package push
 import (
 	"cmp"
 	"context"
+	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -176,7 +177,12 @@ func ValidateSubscription(sub domain.PushSubscription) error {
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || !knownService(u.Hostname()) {
 		return errors.New("endpoint is not a supported push service")
 	}
-	if key, err := decodeKey(sub.P256dh); err != nil || len(key) != 65 {
+	// Encrypting to a key that isn't on the curve would fail on every send.
+	key, err := decodeKey(sub.P256dh)
+	if err == nil {
+		_, err = ecdh.P256().NewPublicKey(key)
+	}
+	if err != nil {
 		return errors.New("keys.p256dh is not a P-256 public key")
 	}
 	if key, err := decodeKey(sub.Auth); err != nil || len(key) != 16 {

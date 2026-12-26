@@ -6,6 +6,7 @@ import (
 
 	"github.com/cloudwego/eino/schema"
 
+	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
 	"github.com/cottand/ave/internal/push"
 )
@@ -53,6 +54,15 @@ func TestNotifiesApproval(t *testing.T) {
 	f.runner.Wait()
 	want := push.Notification{Title: "Bot needs your approval", Body: "It wants to use shell"}
 	if len(*got) != 1 || (*got)[0] != want {
+		t.Fatalf("notifications = %+v", *got)
+	}
+}
+
+func TestAnsweredApprovalDoesNotNotify(t *testing.T) {
+	f := approvalSetup(t, guard.ModeAsk)
+	got := f.notifications()
+	f.runner.notifyApproval(t.Context(), f.chat.ID, domain.Bot{Name: "Bot"})
+	if len(*got) != 0 {
 		t.Fatalf("notifications = %+v", *got)
 	}
 }

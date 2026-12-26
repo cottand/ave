@@ -247,6 +247,11 @@ func TestValidateSubscription(t *testing.T) {
 	if ValidateSubscription(bad) == nil {
 		t.Error("accepted a bad auth secret")
 	}
+	offCurve := d.subscription("https://web.push.apple.com/x", "")
+	offCurve.P256dh = base64.RawURLEncoding.EncodeToString(append([]byte{4}, make([]byte, 64)...))
+	if ValidateSubscription(offCurve) == nil {
+		t.Error("accepted a public key that isn't on the curve")
+	}
 }
 
 func TestPreview(t *testing.T) {
