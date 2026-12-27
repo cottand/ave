@@ -77,6 +77,7 @@ func TestDecideOrder(t *testing.T) {
 		{"listing wakeups is read-only", Run{Mode: ModeAsk}, Call{Tool: "list_wakeups", Arguments: `{}`}, true, "mode"},
 		{"scheduling a wakeup asks", Run{Mode: ModeAsk}, Call{Tool: "schedule_wakeup", Arguments: `{"prompt":"x","delay":"1h"}`}, false, "mode"},
 		{"browser snapshot is read-only", Run{Mode: ModeAsk}, Call{Tool: "browser", Arguments: `{"action":"snapshot"}`}, true, "mode"},
+		{"browser read is read-only", Run{Mode: ModeAsk}, Call{Tool: "browser", Arguments: `{"action":"read","whole":true}`}, true, "mode"},
 		{"browser click asks", Run{Mode: ModeAsk}, Call{Tool: "browser", Arguments: `{"action":"click","ref":"e1"}`}, false, "mode"},
 		{"auto: writing in home is classified", Run{Mode: ModeAuto}, Call{Tool: "write_file", Arguments: `{"path":"/home/sprite/work/a.py","content":""}`}, true, "classifier"},
 	}

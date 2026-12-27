@@ -68,12 +68,38 @@ func TestFetchRefusesInternalAddresses(t *testing.T) {
 	}
 }
 
+func TestImageLinks(t *testing.T) {
+	u, _ := url.Parse("https://example.com/otters")
+	body := []byte(`<p>An otter <img src="/otter.jpg" alt="otter"> and a <a href="/file/otter"><img src="/thumb.jpg"></a>
+<a href="/gallery"><img src="/g.jpg"> Gallery</a></p>`)
+
+	_, text, err := extract(u, "text/html", body, markdownOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(text, ".jpg") || strings.Contains(text, "/file/otter") || !strings.Contains(text, "[Gallery](https://example.com/gallery)") {
+		t.Fatalf("images, and links that only held one, should be dropped by default, got %q", text)
+	}
+
+	_, text, err = extract(u, "text/html", body, markdownOptions{images: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "![otter](https://example.com/otter.jpg)") || !strings.Contains(text, "(https://example.com/file/otter)") {
+		t.Fatalf("include_image_links should keep images, got %q", text)
+	}
+}
+
 func TestExtractText(t *testing.T) {
 	u, _ := url.Parse("https://example.com/data.json")
-	if _, text, err := extract(u, "application/json", []byte(`{"a":1}`)); err != nil || text != `{"a":1}` {
+	if _, text, err := extract(u, "application/json", []byte(`{"a":1}`), markdownOptions{}); err != nil || text != `{"a":1}` {
 		t.Fatalf("json = %q, %v", text, err)
 	}
-	if _, _, err := extract(u, "image/png", []byte{0x89, 'P', 'N', 'G'}); err == nil {
+	if _, text, err := extract(u, "text/html", []byte(`<p>See <a href="/more">more</a></p>`), markdownOptions{}); err != nil ||
+		!strings.Contains(text, "[more](https://example.com/more)") {
+		t.Fatalf("a page without an article should keep absolute links, got %q, %v", text, err)
+	}
+	if _, _, err := extract(u, "image/png", []byte{0x89, 'P', 'N', 'G'}, markdownOptions{}); err == nil {
 		t.Fatal("images can't be read as text")
 	}
 }

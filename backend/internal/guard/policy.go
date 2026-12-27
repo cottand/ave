@@ -50,7 +50,7 @@ var readOnly = map[string]bool{
 
 // readOnlyActions are the actions of multi-action tools that only look.
 var readOnlyActions = map[string]map[string]bool{
-	"browser": {"snapshot": true, "get_text": true, "get_url": true, "screenshot": true},
+	"browser": {"snapshot": true, "read": true, "get_text": true, "get_url": true, "screenshot": true},
 	"memory":  {"read": true},
 	"process": {"list": true, "output": true, "wait": true},
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,12 +27,14 @@ const (
 )
 
 const browserDesc = "Drive a real browser on the chat's Linux machine. Typical flow: open a URL; use the returned " +
-	"snapshot's refs (e.g. e3) to click, fill or select elements; take a screenshot to see the page. Actions that " +
-	"change the page return a fresh snapshot, since refs go stale after the page changes."
+	"snapshot's refs (e.g. e3) to click, fill or select elements; read the page as markdown to see its content " +
+	"and links, and open those links directly; take a screenshot only to look at layout or visuals. " +
+	"Actions that change the page return a fresh snapshot, since refs go stale after the page changes."
 
 // BrowserPrompt tells the agent how the browser fits with the user.
 const BrowserPrompt = `You have a browser on the machine (the browser tool), which the user can watch live beside ` +
 	`the chat. Prefer it over fetching pages with the shell when a page needs JavaScript, interaction or looking at. ` +
+	`To read or search a page, use read rather than screenshots: it is faster and keeps the links. ` +
 	`If a page needs the user, e.g. to log in or solve a captcha, ask them to take control of the browser and to ` +
 	`hand it back when done. The browser closes when the machine idles, so reopen pages if it was reset; its ` +
 	`cookies and logins are kept.`
@@ -54,6 +57,10 @@ type BrowserInput struct {
 	DX         int    `json:"dx,omitempty"`
 	DY         int    `json:"dy,omitempty"`
 	Annotate   bool   `json:"annotate,omitempty"`
+	Offset     int    `json:"offset,omitempty"`
+	MaxChars   int    `json:"max_chars,omitempty"`
+	Whole      bool   `json:"whole,omitempty"`
+	Images     bool   `json:"include_image_links,omitempty"`
 }
 
 // Browser is the agent's browser tool. It returns screenshots as images.
@@ -83,25 +90,31 @@ func (b *Browser) Info(context.Context) (*schema.ToolInfo, error) {
 		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 			"action": {
 				Type: schema.String, Required: true,
-				Desc: "open (url), back, reload, snapshot (interactive elements with refs), get_text (ref, or the " +
-					"whole page), get_url, click (ref), fill (ref, text: replaces the value), type (ref, text: " +
+				Desc: "open (url), back, reload, snapshot (interactive elements with refs and link URLs), read " +
+					"(the page as markdown with links; offset, max_chars, whole, include_image_links), get_text (ref), " +
+					"get_url, click " +
+					"(ref), fill (ref, text: replaces the value), type (ref, text: " +
 					"appends keystrokes), press (key, e.g. Enter), select (ref, text: option), click_xy (x, y in " +
 					"CSS pixels, from a screenshot), scroll (dy, dx), screenshot (see the page; annotate labels " +
 					"elements with their ref numbers), " +
 					"eval (expression: JavaScript), close",
-				Enum: []string{"open", "back", "reload", "snapshot", "get_text", "get_url", "click", "fill", "type",
+				Enum: []string{"open", "back", "reload", "snapshot", "read", "get_text", "get_url", "click", "fill", "type",
 					"press", "select", "click_xy", "scroll", "screenshot", "eval", "close"},
 			},
-			"url":        str("Page to open"),
-			"ref":        str("Element ref from a snapshot, e.g. e3"),
-			"text":       str("Text to fill or type, or the option to select"),
-			"key":        str("Key to press, e.g. Enter or Control+a"),
-			"expression": str("JavaScript to evaluate in the page"),
-			"x":          num("X coordinate in CSS pixels"),
-			"y":          num("Y coordinate in CSS pixels"),
-			"dx":         num("Horizontal scroll in pixels"),
-			"dy":         num("Vertical scroll in pixels, positive scrolls down"),
-			"annotate":   {Type: schema.Boolean, Desc: "Label elements with their ref numbers in the screenshot and list them. Busy pages become hard to read"},
+			"url":                 str("Page to open"),
+			"ref":                 str("Element ref from a snapshot, e.g. e3"),
+			"text":                str("Text to fill or type, or the option to select"),
+			"key":                 str("Key to press, e.g. Enter or Control+a"),
+			"expression":          str("JavaScript to evaluate in the page"),
+			"x":                   num("X coordinate in CSS pixels"),
+			"y":                   num("Y coordinate in CSS pixels"),
+			"dx":                  num("Horizontal scroll in pixels"),
+			"dy":                  num("Vertical scroll in pixels, positive scrolls down"),
+			"annotate":            {Type: schema.Boolean, Desc: "Label elements with their ref numbers in the screenshot and list them. Busy pages become hard to read"},
+			"offset":              num("Character to start reading from, to continue a long page"),
+			"max_chars":           num("Characters to read. Default 15000, at most 60000"),
+			"whole":               {Type: schema.Boolean, Desc: "Read the whole page, e.g. search results, listings or menus, instead of only its main content"},
+			"include_image_links": {Type: schema.Boolean, Desc: "Keep images as markdown image links when reading. Off by default"},
 		}),
 	}, nil
 }
@@ -128,8 +141,11 @@ func (b *Browser) InvokableRun(ctx context.Context, arg *schema.ToolArgument, _ 
 		return nil, err
 	}
 
-	if in.Action == "screenshot" {
+	switch in.Action {
+	case "screenshot":
 		return b.screenshot(ctx, env, in.Annotate)
+	case "read":
+		return b.read(ctx, env, in)
 	}
 	command, err := browserCommand(in)
 	if err != nil {
@@ -163,14 +179,14 @@ func browserCommand(in BrowserInput) (string, error) {
 	case "back", "reload", "close", "snapshot":
 		args := []string{in.Action}
 		if in.Action == "snapshot" {
-			args = append(args, "-i")
+			args = append(args, "-i", "-u")
 		}
 		return browser.Command(args...), nil
 	case "get_url":
 		return browser.Command("get", "url"), nil
 	case "get_text":
-		if in.Ref == "" {
-			return evalCommand("document.body.innerText"), nil
+		if err := need("ref", in.Ref); err != nil {
+			return "", err
 		}
 		return browser.Command("get", "text", ref), nil
 	case "click":
@@ -233,6 +249,44 @@ func (b *Browser) screenshot(ctx context.Context, env sandbox.Environment, annot
 			MIMEType:   "image/jpeg",
 		}}},
 	}}, nil
+}
+
+// pageScript returns the rendered page. agent-browser prints the result as
+// JSON.
+const pageScript = `({url: location.href, title: document.title, html: document.documentElement.outerHTML})`
+
+// read returns the current page as markdown. The page goes through a file,
+// since it is larger than a command's output can be.
+func (b *Browser) read(ctx context.Context, env sandbox.Environment, in BrowserInput) (*schema.ToolResult, error) {
+	path := env.Workdir() + "/.ave/page.json"
+	command := `mkdir -p "$(dirname ` + sandbox.Quote(path) + `)" && ` + evalCommand(pageScript) + ` > ` + sandbox.Quote(path)
+	if _, err := b.run(ctx, env, command); err != nil {
+		return nil, err
+	}
+	data, err := env.ReadFile(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("reading the page: %w", err)
+	}
+	if len(data) > maxFetchBytes {
+		return nil, fmt.Errorf("the page is larger than %d MB", maxFetchBytes>>20)
+	}
+	var p struct {
+		URL   string `json:"url"`
+		Title string `json:"title"`
+		HTML  string `json:"html"`
+	}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return nil, fmt.Errorf("reading the page: %w", err)
+	}
+	u, err := url.Parse(p.URL)
+	if err != nil {
+		return nil, fmt.Errorf("the page's URL %q: %w", p.URL, err)
+	}
+	_, md, err := htmlText(u, []byte(p.HTML), markdownOptions{whole: in.Whole, images: in.Images})
+	if err != nil {
+		return nil, err
+	}
+	return text(page(p.URL, p.Title, md, in.Offset, in.MaxChars)), nil
 }
 
 // run executes a browser command; a failure is an error the model sees.

@@ -90,6 +90,11 @@
     restarts.
   - Actions use element refs from `snapshot -i`, or CSS-pixel coordinates from a screenshot. Actions that change the
     page return a fresh snapshot.
+  - `read` returns the rendered page as paginated markdown with absolute links, the same way `web_fetch` pages its
+    text. It evaluates the page's URL, title and HTML into `.ave/page.json` (a page is larger than a command's output
+    can be), and ave converts it with `web_fetch`'s readability and html-to-markdown code; `whole` skips readability,
+    for search results and listings. Both drop images, and links that only held one, unless `include_image_links`. The explicit `snapshot` action adds link URLs (`-u`); the snapshot returned after
+    an action leaves them out, since they double its size on link-heavy pages.
   - `screenshot` returns a JPEG image part. Tools with image results are Eino `EnhancedInvokableTool`s, gated by
     `guard.GateEnhanced`. The claude-cli model sends them as image blocks in `tool_result`.
   - Earlier turns' images are replaced by a text note when the transcript is replayed. The UI shows them as thumbnails
@@ -188,7 +193,7 @@
 - **Guardrails** (`internal/guard`): every tool is wrapped by a gate. The chat setting `tools.approval.mode` is `ask`
   (the default), `auto` or `yolo`. Decision order:
   1. YOLO allows everything.
-  2. Read-only calls (`web_search`, `read_file`, `list_wakeups`, and the browser's `snapshot`, `get_text`, `get_url` and `screenshot`)
+  2. Read-only calls (`web_search`, `read_file`, `list_wakeups`, and the browser's `snapshot`, `read`, `get_text`, `get_url` and `screenshot`)
      and the chat's "always allow" rules (`tool_rules`: a whole tool, or an
      exact call) pass.
   3. Ask mode asks.

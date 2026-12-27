@@ -19,8 +19,20 @@ import (
 // fakeJPEG is the stand-in agent-browser's screenshot.
 var fakeJPEG = []byte{0xff, 0xd8, 0xff, 0xe0, 'f', 'a', 'k', 'e'}
 
+// fakePage is what the stand-in agent-browser's eval prints: a rendered page
+// with relative links.
+var fakePage, _ = json.Marshal(map[string]string{
+	"url":   "https://example.com/otters",
+	"title": "Otters",
+	"html": `<html><head><title>Otters</title></head><body>
+<nav><a href="/">Home</a> <a href="/about">About</a></nav>
+<article><h1>Otters</h1><p>` + strings.Repeat("Otters hold hands while they sleep so they don't drift apart. ", 10) + `</p>
+<p>See <a href="/more">more</a>.</p><p><img src="/otter.jpg" alt="otter"></p></article></body></html>`,
+})
+
 // fakeAgentBrowser installs a stand-in agent-browser under a fake HOME: it
-// logs each invocation's arguments, one per line, and writes a screenshot.
+// logs each invocation's arguments, one per line, writes a screenshot and
+// evaluates scripts to fakePage.
 func fakeAgentBrowser(t *testing.T) (log string) {
 	t.Helper()
 	home := t.TempDir()
@@ -38,6 +50,10 @@ func fakeAgentBrowser(t *testing.T) (log string) {
 	if err := os.WriteFile(jpeg, fakeJPEG, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	pageJSON := filepath.Join(home, "page.json")
+	if err := os.WriteFile(pageJSON, fakePage, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	script := `#!/bin/sh
 { for a in "$@"; do printf '%s\n' "$a"; done; echo ---; } >> ` + log + `
 printf 'profile=%s\nargs=%s\ntz=%s\n' "$AGENT_BROWSER_PROFILE" "$AGENT_BROWSER_ARGS" "$TZ" > ` + filepath.Join(home, "env.log") + `
@@ -45,6 +61,7 @@ case "$1" in
   snapshot) echo '- button "Go" [ref=e1]' ;;
   screenshot) for a in "$@"; do last="$a"; done; cp ` + jpeg + ` "$last"; echo '[1] button "Go"' ;;
   get) echo "https://example.com/" ;;
+  eval) cat ` + pageJSON + ` ;;
 esac
 `
 	if err := os.WriteFile(filepath.Join(bin, "agent-browser"), []byte(script), 0o755); err != nil {
@@ -142,7 +159,7 @@ func TestBrowserRefusedWhileUserHasControl(t *testing.T) {
 
 	lease.Release("chat_1", t)
 	runBrowser(t, b, ctx, BrowserInput{Action: "snapshot"})
-	if got := calls(t, log); len(got) != 1 || got[0] != "snapshot -i" {
+	if got := calls(t, log); len(got) != 1 || got[0] != "snapshot -i -u" {
 		t.Fatalf("after handing back the agent can act again, got %v", got)
 	}
 }
@@ -153,6 +170,42 @@ func TestBrowserMissingArguments(t *testing.T) {
 	args, _ := json.Marshal(BrowserInput{Action: "open"})
 	if _, err := b.InvokableRun(ctx, &schema.ToolArgument{Text: string(args)}); err == nil || !strings.Contains(err.Error(), "needs url") {
 		t.Fatalf("open without a url should fail clearly, got %v", err)
+	}
+	args, _ = json.Marshal(BrowserInput{Action: "get_text"})
+	if _, err := b.InvokableRun(ctx, &schema.ToolArgument{Text: string(args)}); err == nil || !strings.Contains(err.Error(), "needs ref") {
+		t.Fatalf("get_text reads an element; the page is read with read, got %v", err)
+	}
+}
+
+func TestBrowserRead(t *testing.T) {
+	log := fakeAgentBrowser(t)
+	b, _, ctx := newBrowserTool(t)
+
+	out := runBrowser(t, b, ctx, BrowserInput{Action: "read"}).Parts[0].Text
+	if !strings.Contains(out, "Title: Otters") || !strings.Contains(out, "URL: https://example.com/otters") ||
+		!strings.Contains(out, "hold hands") || !strings.Contains(out, "[more](https://example.com/more)") {
+		t.Fatalf("read should return the page as markdown with absolute links, got:\n%s", out)
+	}
+	if strings.Contains(out, "About") || strings.Contains(out, "otter.jpg") {
+		t.Fatalf("read keeps the main content without images by default, got:\n%s", out)
+	}
+	if got := calls(t, log); len(got) != 1 || !strings.HasPrefix(got[0], "eval -b ") {
+		t.Fatalf("read should evaluate the page once, got %v", got)
+	}
+
+	whole := runBrowser(t, b, ctx, BrowserInput{Action: "read", Whole: true}).Parts[0].Text
+	if !strings.Contains(whole, "[About](https://example.com/about)") {
+		t.Fatalf("a whole read keeps the navigation, got:\n%s", whole)
+	}
+
+	images := runBrowser(t, b, ctx, BrowserInput{Action: "read", Images: true}).Parts[0].Text
+	if !strings.Contains(images, "![otter](https://example.com/otter.jpg)") {
+		t.Fatalf("include_image_links keeps images, got:\n%s", images)
+	}
+
+	first := runBrowser(t, b, ctx, BrowserInput{Action: "read", MaxChars: 100}).Parts[0].Text
+	if !strings.Contains(first, "call again with offset 100") {
+		t.Fatalf("a long page should be paged, got:\n%s", first)
 	}
 }
 

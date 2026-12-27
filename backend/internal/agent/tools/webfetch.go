@@ -18,9 +18,12 @@ import (
 
 	"codeberg.org/readeck/go-readability/v2"
 	htmltomarkdown "github.com/JohannesKaufmann/html-to-markdown/v2"
+	"github.com/JohannesKaufmann/html-to-markdown/v2/converter"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/tool/utils"
 	"github.com/ledongthuc/pdf"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 const (
@@ -50,6 +53,7 @@ type WebFetchInput struct {
 	URL      string `json:"url" jsonschema:"description=The http or https URL to read"`
 	Offset   int    `json:"offset,omitempty" jsonschema:"description=Character to start from, to continue a long page"`
 	MaxChars int    `json:"max_chars,omitempty" jsonschema:"description=Characters to return. Default 15000, at most 60000"`
+	Images   bool   `json:"include_image_links,omitempty" jsonschema:"description=Keep images as markdown image links. Off by default"`
 }
 
 func (f *webFetch) fetch(ctx context.Context, in WebFetchInput) (string, error) {
@@ -82,7 +86,7 @@ func (f *webFetch) fetch(ctx context.Context, in WebFetchInput) (string, error) 
 		return "", fmt.Errorf("%s is larger than %d MB", u, maxFetchBytes>>20)
 	}
 
-	title, text, err := extract(res.Request.URL, res.Header.Get("Content-Type"), body)
+	title, text, err := extract(res.Request.URL, res.Header.Get("Content-Type"), body, markdownOptions{images: in.Images})
 	if err != nil {
 		return "", err
 	}
@@ -90,7 +94,7 @@ func (f *webFetch) fetch(ctx context.Context, in WebFetchInput) (string, error) 
 }
 
 // extract turns a response into a title and text, by its content type.
-func extract(u *url.URL, contentType string, body []byte) (title, text string, err error) {
+func extract(u *url.URL, contentType string, body []byte, opts markdownOptions) (title, text string, err error) {
 	mediaType, _, _ := mime.ParseMediaType(contentType)
 	if mediaType == "" {
 		mediaType = http.DetectContentType(body)
@@ -101,7 +105,7 @@ func extract(u *url.URL, contentType string, body []byte) (title, text string, e
 		text, err := pdfText(body)
 		return "", text, err
 	case mediaType == "text/html" || mediaType == "application/xhtml+xml":
-		return htmlText(u, body)
+		return htmlText(u, body, opts)
 	case strings.HasPrefix(mediaType, "text/") || mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") ||
 		strings.HasSuffix(mediaType, "+xml") || mediaType == "application/xml":
 		if !utf8.Valid(body) {
@@ -113,21 +117,76 @@ func extract(u *url.URL, contentType string, body []byte) (title, text string, e
 	}
 }
 
-// htmlText keeps the page's main content as markdown, falling back to the
-// whole page when readability finds no article.
-func htmlText(u *url.URL, body []byte) (string, string, error) {
-	article, err := readability.FromReader(bytes.NewReader(body), u)
-	if err == nil && article.Node != nil {
-		md, err := htmltomarkdown.ConvertNode(article.Node)
-		if err == nil && len(strings.TrimSpace(string(md))) > 200 {
-			return article.Title(), string(md), nil
+type markdownOptions struct {
+	// whole keeps the whole page rather than its main content.
+	whole bool
+	// images keeps images as markdown image links.
+	images bool
+}
+
+// htmlText turns a page into markdown with absolute links. It keeps the
+// page's main content unless whole, falling back to the whole page when
+// readability finds no article.
+func htmlText(u *url.URL, body []byte, opts markdownOptions) (string, string, error) {
+	convert := func(n *html.Node) (string, error) {
+		if !opts.images {
+			dropImages(n)
+		}
+		md, err := htmltomarkdown.ConvertNode(n, converter.WithDomain(u.String()))
+		return string(md), err
+	}
+	var title string
+	if !opts.whole {
+		article, err := readability.FromReader(bytes.NewReader(body), u)
+		if err == nil && article.Node != nil {
+			title = article.Title()
+			md, err := convert(article.Node)
+			if err == nil && len(strings.TrimSpace(md)) > 200 {
+				return title, md, nil
+			}
 		}
 	}
-	md, err := htmltomarkdown.ConvertString(string(body))
+	doc, err := html.Parse(bytes.NewReader(body))
+	if err != nil {
+		return "", "", fmt.Errorf("parsing %s: %w", u, err)
+	}
+	md, err := convert(doc)
 	if err != nil {
 		return "", "", fmt.Errorf("converting %s: %w", u, err)
 	}
-	return article.Title(), md, nil
+	return title, md, nil
+}
+
+// dropImages removes a page's images, and the links that only held one. It
+// reports whether it removed any.
+func dropImages(n *html.Node) bool {
+	dropped := false
+	for c := n.FirstChild; c != nil; {
+		next := c.NextSibling
+		switch {
+		case c.Type == html.ElementNode && (c.DataAtom == atom.Img || c.DataAtom == atom.Picture):
+			n.RemoveChild(c)
+			dropped = true
+		case dropImages(c):
+			dropped = true
+			if c.DataAtom == atom.A && strings.TrimSpace(textOf(c)) == "" {
+				n.RemoveChild(c)
+			}
+		}
+		c = next
+	}
+	return dropped
+}
+
+func textOf(n *html.Node) string {
+	if n.Type == html.TextNode {
+		return n.Data
+	}
+	var b strings.Builder
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		b.WriteString(textOf(c))
+	}
+	return b.String()
 }
 
 func pdfText(body []byte) (string, error) {
