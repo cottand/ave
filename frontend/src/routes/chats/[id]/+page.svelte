@@ -392,7 +392,7 @@
 												<Message.Content class="gap-3">
 													<Message.Header class="px-0">{message.author.name}</Message.Header>
 													{#if message.steps.length > 0}
-														<Steps {chatId} turnId={message.turnId} steps={message.steps} />
+														<Steps {chatId} turnId={message.turnId} steps={message.steps} outputs />
 													{/if}
 													<Markdown content={message.text} class="min-w-0" />
 													{#if message.todo?.length}
@@ -414,7 +414,13 @@
 										<Message.Root>
 											<Message.Content>
 												{#if turn.steps.length > 0 && turn.status !== 'failed'}
-													<Steps {chatId} turnId={turn.id} steps={turn.steps} />
+													<Steps
+														{chatId}
+														turnId={turn.id}
+														steps={turn.steps}
+														outputs={turn.status === 'awaiting'}
+														running={turn.status === 'running'}
+													/>
 												{/if}
 												{#if turn.todo.length > 0 && turn.status !== 'failed'}
 													<TodoList items={turn.todo} />

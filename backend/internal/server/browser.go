@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -10,10 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cloudwego/eino/schema"
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 
 	"github.com/cottand/ave/internal/browser"
 	"github.com/cottand/ave/internal/sandbox"
@@ -177,42 +174,4 @@ func relayBrowser(ctx context.Context, viewer, up *websocket.Conn, inputs <-chan
 			}
 		}
 	}
-}
-
-// screenshot serves the image a turn's tool call returned, e.g. a browser
-// screenshot, from the turn's stored messages.
-func (h *handlers) screenshot(c *gin.Context) {
-	turn, err := h.store.GetTurn(c.Request.Context(), c.Param("turnId"))
-	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && turn.ChatID != c.Param("id")):
-		c.JSON(http.StatusNotFound, gin.H{"error": "turn not found"})
-		return
-	case err != nil:
-		internalError(c, err)
-		return
-	}
-	var msgs []*schema.AgenticMessage
-	_ = json.Unmarshal([]byte(turn.Messages), &msgs)
-	for _, m := range msgs {
-		for _, b := range m.ContentBlocks {
-			r := b.FunctionToolResult
-			if r == nil || r.CallID != c.Param("callId") {
-				continue
-			}
-			for _, part := range r.Content {
-				if part.Image == nil || part.Image.Base64Data == "" {
-					continue
-				}
-				data, err := base64.StdEncoding.DecodeString(part.Image.Base64Data)
-				if err != nil {
-					internalError(c, err)
-					return
-				}
-				c.Header("Cache-Control", "private, max-age=31536000, immutable")
-				c.Data(http.StatusOK, part.Image.MIMEType, data)
-				return
-			}
-		}
-	}
-	c.JSON(http.StatusNotFound, gin.H{"error": "no screenshot for that call"})
 }

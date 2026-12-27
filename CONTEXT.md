@@ -63,6 +63,10 @@
     `source_id` reads an entry with its neighbours.
   - Live progress: the agent reports tool calls as they're made (`agent.WithProgress`). The runner saves them on the
     turn (`live_steps`) and publishes a change, so the page shows a running turn's steps and plan.
+  - Steps in the UI (`routes/chats/[id]/steps.svelte`): more than one collapse under "Used N tools", expanded while the
+    turn runs. A browser `open` links to its page. Other steps open their text output in a sheet, fetched only then from
+    `GET /api/chats/:id/turns/:turnId/outputs/:callId`, which reads the turn's stored messages, so outputs exist once
+    the turn pauses or finishes.
   Plugins would use Eino's types as
   the boundary, with `AgenticMessage` JSON (its `Extra`/`any` fields serialize best-effort). `dev.sh` enables `fake`, and
   the others appear when their credentials do.

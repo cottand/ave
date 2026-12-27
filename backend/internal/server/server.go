@@ -111,6 +111,7 @@ func (h *handlers) routes(r *gin.Engine) {
 	chat.DELETE("/memory/:memoryId", h.deleteMemory)
 	chat.PATCH("/wakeups/:wakeupId", h.updateWakeup)
 	chat.GET("/turns/:turnId/screenshots/:callId", h.screenshot)
+	chat.GET("/turns/:turnId/outputs/:callId", h.toolOutput)
 }
 
 func (h *handlers) agentInfo(c *gin.Context) {
