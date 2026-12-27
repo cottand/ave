@@ -11,8 +11,16 @@
   only the API is served, so plain `go build`/`go run` works with no frontend build. Nix copies the frontend build into
   `web/dist` and builds with `-tags embed`.
 - **Database**: SQLite via GORM with the pure-Go `glebarez/sqlite` driver (no CGO, no daemon). The app creates the file on
-  startup. `internal/store` holds the queries. There are no migrations: `Store.Migrate` (AutoMigrate) is the single
-  start schema, edited in place, and the dev DB (`.dev/ave.db`) is deleted when the schema changes.
+  startup. `internal/store` holds the queries.
+  - **Migrations** (`internal/store/migrations/NNNN_name.sql`, embedded): `Store.Migrate` applies, in file name order,
+    each one the database hasn't had, in its own transaction, recording it in `schema_migrations`. A schema change is a
+    new file; an applied migration is never edited. Foreign keys are off while migrating, since most SQLite changes
+    rebuild a table (create the new one, copy, drop, rename), and `PRAGMA foreign_key_check` must pass before each
+    migration commits.
+  - The GORM models must describe the migrated schema: `TestMigrationsMatchModels` compares the two (columns, indexes,
+    foreign keys and checks), so a model change needs a migration and the other way round. GORM never creates tables.
+  - `0001_start` is the schema from before migrations. A database made then, without `schema_migrations`, is adopted
+    when its schema is exactly `0001_start`'s, and refused otherwise.
 - **Domain** (`internal/domain`): `Chat`, `User`, `Bot`, `UserMessage`, `BotMessage`. Messages have a timestamp, text,
   a chat, and a user or bot author. The API merges both message kinds into one timeline sorted by timestamp.
 - **IDs** (`internal/id`): `<prefix>_<base58check(uuidv7)>`, with a prefix per table (`chat`, `user`, `turn`, …,
@@ -57,8 +65,8 @@
   - With a sandbox: `shell` (with `background: true`; `process` lists, reads, waits on and kills; state lives under
     `~/.ave/proc` on the machine) and `share_file` (`chat_files`, served from
     `/api/chats/:id/turns/:turnId/files/:callId` with `Content-Security-Policy: sandbox`).
-  - `chat_search`: searches the chat's full history in an FTS5 table (`chat_search_index`, created with raw SQL in
-    `Store.Migrate` and backfilled when empty): user and bot messages, tool calls with their results (cut to 8k
+  - `chat_search`: searches the chat's full history in an FTS5 table (`chat_search_index`, created in `0001_start` and
+    backfilled when empty): user and bot messages, tool calls with their results (cut to 8k
     characters) and summaries. Queries are quoted (`store.MatchQuery`), so model input can't break them;
     `source_id` reads an entry with its neighbours.
   - Live progress: the agent reports tool calls as they're made (`agent.WithProgress`). The runner saves them on the

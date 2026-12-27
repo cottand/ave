@@ -14,11 +14,9 @@ import (
 	"github.com/cottand/ave/internal/domain"
 )
 
-// The search index is an FTS5 table over everything said in chats: user and
-// bot messages, tool calls with their results, and summaries. GORM can't
-// model virtual tables, so it is plain SQL.
-const createSearchIndex = `CREATE VIRTUAL TABLE IF NOT EXISTS chat_search_index USING fts5(
-	chat_id UNINDEXED, source_id UNINDEXED, kind UNINDEXED, at UNINDEXED, text, tokenize = 'porter unicode61')`
+// The search index, chat_search_index, is an FTS5 table over everything said
+// in chats: user and bot messages, tool calls with their results, and
+// summaries. GORM can't model virtual tables, so it is queried with plain SQL.
 
 // Kinds of search entries.
 const (

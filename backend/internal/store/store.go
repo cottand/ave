@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -51,38 +50,6 @@ func (s *Store) Close() error {
 		return err
 	}
 	return sqlDB.Close()
-}
-
-// Migrate applies the start schema. There are no incremental migrations:
-// schema changes are made here directly, wiping the database if needed.
-func (s *Store) Migrate(ctx context.Context) error {
-	err := s.db.WithContext(ctx).AutoMigrate(
-		&domain.Chat{},
-		&domain.Bot{},
-		&domain.User{},
-		&domain.Session{},
-		&domain.UserMessage{},
-		&domain.BotMessage{},
-		&domain.Turn{},
-		&domain.ChatSetting{},
-		&domain.ToolApproval{},
-		&domain.ToolRule{},
-		&domain.TurnCheckpoint{},
-		&domain.ChatWakeup{},
-		&domain.UserMemory{},
-		&domain.ChatFile{},
-		&domain.ChatSummary{},
-		&domain.ChatSecret{},
-		&domain.ChatMCPServer{},
-		&domain.ChatMCPOAuth{},
-	)
-	if err != nil {
-		return err
-	}
-	if err := s.db.WithContext(ctx).Exec(createSearchIndex).Error; err != nil {
-		return fmt.Errorf("creating search index: %w", err)
-	}
-	return s.reindex(ctx)
 }
 
 // EnsureBot returns the bot with the given name, creating it if missing.

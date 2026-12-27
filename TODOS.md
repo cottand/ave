@@ -80,5 +80,4 @@ Things we agreed to do later, roughly grouped. The current agent design is in `C
 
 ## Platform
 
-- **Database migrations**: replace the single in-place start schema once there is data worth keeping.
 - **Accounts**: change passwords, a CLI to add users when sign-ups are closed, and rate-limiting logins.
