@@ -18,6 +18,7 @@ import (
 	"github.com/mark3labs/mcp-go/server"
 
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/id"
 	"github.com/cottand/ave/internal/store"
 )
 
@@ -117,8 +118,8 @@ func newOAuthMCP(t *testing.T) *oauthMCP {
 func TestMCPOAuth(t *testing.T) {
 	st, chat, _, ctx := workspaceSetup(t)
 	fake := newOAuthMCP(t)
-	srv := domain.ChatMCPServer{ChatID: chat.ID, Name: "demo", URL: fake.url, Transport: domain.MCPStreamableHTTP, OAuth: true, Enabled: true}
-	if err := st.SaveMCPServer(ctx, &srv); err != nil {
+	srv := domain.ChatMCPServer{ID: id.New(domain.MCPServerIDName), ChatID: chat.ID, Name: "demo", URL: fake.url, Transport: domain.MCPStreamableHTTP, OAuth: true}
+	if err := st.CreateMCPServer(ctx, &srv); err != nil {
 		t.Fatal(err)
 	}
 
@@ -198,12 +199,12 @@ func TestMCPOAuthServerSettings(t *testing.T) {
 	st, chat, _, ctx := workspaceSetup(t)
 	fake := newOAuthMCP(t)
 	srv := domain.ChatMCPServer{
-		ChatID: chat.ID, Name: "gmail", URL: fake.url, Transport: domain.MCPStreamableHTTP, OAuth: true,
+		ID: id.New(domain.MCPServerIDName), ChatID: chat.ID, Name: "gmail", URL: fake.url, Transport: domain.MCPStreamableHTTP, OAuth: true,
 		OAuthClientID: "my-client", OAuthScopes: "https://www.googleapis.com/auth/gmail.readonly",
 		OAuthMetadataURL: fake.base + "/elsewhere/openid-configuration",
 		OAuthAuthParams:  "access_type=offline&prompt=consent&client_id=forged",
 	}
-	if err := st.SaveMCPServer(ctx, &srv); err != nil {
+	if err := st.CreateMCPServer(ctx, &srv); err != nil {
 		t.Fatal(err)
 	}
 	authURL, err := StartMCPOAuth(ctx, st, srv, redirectURI)

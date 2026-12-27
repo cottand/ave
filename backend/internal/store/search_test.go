@@ -9,6 +9,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/id"
 )
 
 func TestMatchQuery(t *testing.T) {
@@ -70,7 +71,7 @@ func TestSearchIndex(t *testing.T) {
 		t.Fatalf("around = %+v at %d, %v", entries, at, err)
 	}
 
-	if err := st.SaveSummary(ctx, &domain.ChatSummary{ChatID: chat.ID, Text: "The user asked about the cabin wifi.", ThroughTurnID: turn.ID, ThroughAt: time.Now()}); err != nil {
+	if err := st.SaveSummary(ctx, &domain.ChatSummary{ID: id.New(domain.SummaryIDName), ChatID: chat.ID, Text: "The user asked about the cabin wifi.", ThroughTurnID: turn.ID, ThroughAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if hits, _ := st.Search(ctx, chat.ID, "cabin", SearchFilter{Kind: SearchSummary}); len(hits) != 1 {

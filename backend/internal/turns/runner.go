@@ -20,6 +20,7 @@ import (
 	"github.com/cottand/ave/internal/agent/tools"
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
+	"github.com/cottand/ave/internal/id"
 	"github.com/cottand/ave/internal/sandbox"
 	"github.com/cottand/ave/internal/store"
 )
@@ -323,7 +324,7 @@ func (r *Runner) summarize(ctx context.Context, turn *domain.Turn, ag *agent.Age
 	if last != nil {
 		tokens = last.ContextTokens
 	}
-	sum := &domain.ChatSummary{ChatID: turn.ChatID, Text: text, ThroughTurnID: summarised[len(summarised)-1], ThroughAt: through, TokensBefore: tokens}
+	sum := &domain.ChatSummary{ID: id.New(domain.SummaryIDName), ChatID: turn.ChatID, Text: text, ThroughTurnID: summarised[len(summarised)-1], ThroughAt: through, TokensBefore: tokens}
 	if err := r.opts.Store.SaveSummary(context.WithoutCancel(ctx), sum); err != nil {
 		return prior, err
 	}

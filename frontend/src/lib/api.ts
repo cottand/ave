@@ -137,7 +137,7 @@ export type MCPServer = {
 	// discovered; oauthAuthParams are added to its sign-in URL.
 	oauthMetadataUrl: string;
 	oauthAuthParams: string;
-	enabled: boolean;
+	disabled: boolean;
 	allowedTools: string[];
 	signedIn: boolean;
 };

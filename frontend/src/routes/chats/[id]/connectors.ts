@@ -31,7 +31,7 @@ export const blankServer: ServerFields = {
 	oauthScopes: '',
 	oauthMetadataUrl: '',
 	oauthAuthParams: '',
-	enabled: true,
+	disabled: false,
 	allowedTools: []
 };
 

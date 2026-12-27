@@ -18,6 +18,7 @@ import (
 
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
+	"github.com/cottand/ave/internal/id"
 	"github.com/cottand/ave/internal/sandbox"
 	"github.com/cottand/ave/internal/store"
 )
@@ -63,6 +64,7 @@ func NewShareFile(p sandbox.Provider, st *store.Store) (tool.InvokableTool, erro
 				name = path.Base(p)
 			}
 			f := &domain.ChatFile{
+				ID:       id.New(domain.FileIDName),
 				ChatID:   run.ChatID,
 				TurnID:   run.TurnID,
 				CallID:   compose.GetToolCallID(ctx),

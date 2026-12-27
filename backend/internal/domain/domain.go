@@ -1,11 +1,6 @@
 package domain
 
-import (
-	"time"
-
-	"github.com/cottand/ave/internal/id"
-	"gorm.io/gorm"
-)
+import "time"
 
 const (
 	ChatIDName        = "chat"
@@ -36,22 +31,22 @@ const (
 )
 
 type Chat struct {
-	ID string `gorm:"primaryKey;size:64"`
+	ID string `gorm:"primaryKey;size:64;check:id GLOB 'chat_?*'"`
 	// UserID owns the chat: they author its user messages.
-	UserID    string `gorm:"size:64;not null;default:'';index"`
+	UserID    string `gorm:"size:64;not null;index"`
 	CreatedAt time.Time
 }
 
 type Bot struct {
-	ID   string `gorm:"primaryKey;size:64"`
+	ID   string `gorm:"primaryKey;size:64;check:id GLOB 'bot_?*'"`
 	Name string `gorm:"size:255;not null"`
 }
 
 type User struct {
-	ID   string `gorm:"primaryKey;size:64"`
+	ID   string `gorm:"primaryKey;size:64;check:id GLOB 'user_?*'"`
 	Name string `gorm:"size:255;not null;uniqueIndex"`
 	// PasswordHash is an auth.HashPassword hash; empty matches no password.
-	PasswordHash string `gorm:"size:255;not null;default:''"`
+	PasswordHash string `gorm:"size:255;not null"`
 }
 
 // Session is a signed-in browser. Its ID is the hash of the token in the
@@ -65,7 +60,7 @@ type Session struct {
 }
 
 type UserMessage struct {
-	ID        string    `gorm:"primaryKey;size:64"`
+	ID        string    `gorm:"primaryKey;size:64;check:id GLOB 'usermsg_?*'"`
 	Timestamp time.Time `gorm:"not null;index:idx_user_messages_chat_ts,priority:2"`
 	Text      string    `gorm:"type:text;not null"`
 	ChatID    string    `gorm:"size:64;not null;index:idx_user_messages_chat_ts,priority:1"`
@@ -75,15 +70,15 @@ type UserMessage struct {
 	// TurnID is the turn answering this message, nil until a turn claims it.
 	TurnID *string `gorm:"size:64;index"`
 	// Kind, Model and Effort are what the user picked when sending.
-	Kind   string `gorm:"size:64;not null;default:''"`
-	Model  string `gorm:"size:255;not null;default:''"`
-	Effort string `gorm:"size:32;not null;default:''"`
+	Kind   string `gorm:"size:64;not null"`
+	Model  string `gorm:"size:255;not null"`
+	Effort string `gorm:"size:32;not null"`
 	// WakeupID is the wakeup that posted the message, nil when the user wrote it.
 	WakeupID *string `gorm:"size:64;index"`
 }
 
 type BotMessage struct {
-	ID        string    `gorm:"primaryKey;size:64"`
+	ID        string    `gorm:"primaryKey;size:64;check:id GLOB 'botmsg_?*'"`
 	Timestamp time.Time `gorm:"not null;index:idx_bot_messages_chat_ts,priority:2"`
 	Text      string    `gorm:"type:text;not null"`
 	ChatID    string    `gorm:"size:64;not null;index:idx_bot_messages_chat_ts,priority:1"`
@@ -145,7 +140,7 @@ type Citation struct {
 
 // Turn is one run of the agent, answering the user messages it claimed.
 type Turn struct {
-	ID         string `gorm:"primaryKey;size:64"`
+	ID         string `gorm:"primaryKey;size:64;check:id GLOB 'turn_?*'"`
 	ChatID     string `gorm:"size:64;not null;index:idx_turns_chat_status,priority:1"`
 	Chat       Chat
 	Status     TurnStatus `gorm:"size:16;not null;index:idx_turns_chat_status,priority:2"`
@@ -172,20 +167,7 @@ type Turn struct {
 	Todo []TodoItem `gorm:"type:text;serializer:json"`
 	// ContextTokens is the prompt size of the turn's last model call, which
 	// decides when the chat is summarised.
-	ContextTokens int `gorm:"not null;default:0"`
-}
-
-func (m *Chat) BeforeCreate(*gorm.DB) error        { setID(&m.ID, ChatIDName); return nil }
-func (m *Bot) BeforeCreate(*gorm.DB) error         { setID(&m.ID, BotIDName); return nil }
-func (m *User) BeforeCreate(*gorm.DB) error        { setID(&m.ID, UserIDName); return nil }
-func (m *UserMessage) BeforeCreate(*gorm.DB) error { setID(&m.ID, UserMessageIDName); return nil }
-func (m *BotMessage) BeforeCreate(*gorm.DB) error  { setID(&m.ID, BotMessageIDName); return nil }
-func (m *Turn) BeforeCreate(*gorm.DB) error        { setID(&m.ID, TurnIDName); return nil }
-
-func setID(field *string, name string) {
-	if *field == "" {
-		*field = id.New(name)
-	}
+	ContextTokens int `gorm:"not null"`
 }
 
 // ChatSetting is one setting of a chat, such as the selected model. Keys are
@@ -209,19 +191,19 @@ const (
 // ToolApproval is a decision about one tool call: made automatically (by the
 // mode, a rule, a pattern or the classifier) or by the user.
 type ToolApproval struct {
-	ID     string `gorm:"primaryKey;size:64"`
+	ID     string `gorm:"primaryKey;size:64;check:id GLOB 'approval_?*'"`
 	ChatID string `gorm:"size:64;not null;index"`
 	Chat   Chat
 	TurnID string `gorm:"size:64;not null;index"`
 	CallID string `gorm:"size:255;not null"`
 	// InterruptID is Eino's id for the paused call, used to resume it.
-	InterruptID string         `gorm:"size:512;not null;default:''"`
+	InterruptID string         `gorm:"size:512;not null"`
 	Tool        string         `gorm:"size:64;not null"`
 	Arguments   string         `gorm:"type:text;not null"`
 	Status      ApprovalStatus `gorm:"size:16;not null;index"`
 	// DecidedBy is user, mode, rule, pattern or classifier.
-	DecidedBy string `gorm:"size:16;not null;default:''"`
-	Reason    string `gorm:"type:text;not null;default:''"`
+	DecidedBy string `gorm:"size:16;not null"`
+	Reason    string `gorm:"type:text;not null"`
 	CreatedAt time.Time
 	DecidedAt *time.Time
 }
@@ -242,8 +224,6 @@ type TurnCheckpoint struct {
 	Data      []byte `gorm:"not null"`
 	UpdatedAt time.Time
 }
-
-func (m *ToolApproval) BeforeCreate(*gorm.DB) error { setID(&m.ID, ApprovalIDName); return nil }
 
 type WakeupMode string
 
@@ -268,13 +248,13 @@ func (m WakeupMode) Active() bool {
 // posted to the chat as a message and the agent answers it. Rows are kept
 // after they stop firing.
 type ChatWakeup struct {
-	ID     string `gorm:"primaryKey;size:64"`
+	ID     string `gorm:"primaryKey;size:64;check:id GLOB 'wakeup_?*'"`
 	ChatID string `gorm:"size:64;not null;index"`
 	Chat   Chat
 	// Cron is a 5-field cron or a descriptor such as @daily, in Timezone.
 	Cron string `gorm:"size:255;not null"`
 	// Timezone is the IANA zone the cron is in, e.g. Europe/Madrid.
-	Timezone string     `gorm:"size:64;not null;default:'UTC'"`
+	Timezone string     `gorm:"size:64;not null"`
 	Mode     WakeupMode `gorm:"size:32;not null"`
 	Prompt   string     `gorm:"type:text;not null"`
 	// NextRunAt is when it fires next; nil once it no longer fires.
@@ -283,8 +263,6 @@ type ChatWakeup struct {
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
-
-func (m *ChatWakeup) BeforeCreate(*gorm.DB) error { setID(&m.ID, WakeupIDName); return nil }
 
 type MemoryKind string
 
@@ -298,12 +276,12 @@ const (
 
 // UserMemory is something the agent remembers about a user, across chats.
 type UserMemory struct {
-	ID     string `gorm:"primaryKey;size:64"`
+	ID     string `gorm:"primaryKey;size:64;check:id GLOB 'memory_?*'"`
 	UserID string `gorm:"size:64;not null;index"`
 	User   User
 	Kind   MemoryKind `gorm:"size:16;not null"`
 	// Title names a skill; facts may leave it empty.
-	Title     string `gorm:"size:255;not null;default:''"`
+	Title     string `gorm:"size:255;not null"`
 	Content   string `gorm:"type:text;not null"`
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -312,7 +290,7 @@ type UserMemory struct {
 // ChatFile is a file the agent shared with the user in a chat, copied from
 // its machine.
 type ChatFile struct {
-	ID     string `gorm:"primaryKey;size:64"`
+	ID     string `gorm:"primaryKey;size:64;check:id GLOB 'file_?*'"`
 	ChatID string `gorm:"size:64;not null;index"`
 	Chat   Chat
 	// TurnID and CallID are the tool call that shared it.
@@ -328,7 +306,7 @@ type ChatFile struct {
 // ChatSummary stands in for a chat's history up to a turn when the history
 // is replayed to the model. The messages it covers stay in the database.
 type ChatSummary struct {
-	ID     string `gorm:"primaryKey;size:64"`
+	ID     string `gorm:"primaryKey;size:64;check:id GLOB 'summary_?*'"`
 	ChatID string `gorm:"size:64;not null;index"`
 	Chat   Chat
 	Text   string `gorm:"type:text;not null"`
@@ -341,12 +319,10 @@ type ChatSummary struct {
 	CreatedAt    time.Time
 }
 
-func (m *ChatSummary) BeforeCreate(*gorm.DB) error { setID(&m.ID, SummaryIDName); return nil }
-
 // ChatSecret is a credential the user stored for a chat's connectors. The
 // agent never sees its value.
 type ChatSecret struct {
-	ID     string `gorm:"primaryKey;size:64"`
+	ID     string `gorm:"primaryKey;size:64;check:id GLOB 'secret_?*'"`
 	ChatID string `gorm:"size:64;not null;uniqueIndex:idx_chat_secrets_name,priority:1"`
 	Chat   Chat
 	Name   string `gorm:"size:255;not null;uniqueIndex:idx_chat_secrets_name,priority:2"`
@@ -364,7 +340,7 @@ const (
 
 // ChatMCPServer is a remote MCP server whose tools the agent gets in a chat.
 type ChatMCPServer struct {
-	ID     string `gorm:"primaryKey;size:64"`
+	ID     string `gorm:"primaryKey;size:64;check:id GLOB 'mcp_?*'"`
 	ChatID string `gorm:"size:64;not null;uniqueIndex:idx_chat_mcp_servers_name,priority:1"`
 	Chat   Chat
 	// Name prefixes its tools, as <name>__<tool>.
@@ -374,23 +350,23 @@ type ChatMCPServer struct {
 	// Headers are sent as they are; credentials go in the secret instead.
 	Headers map[string]string `gorm:"type:text;serializer:json"`
 	// AuthHeader carries the secret, as AuthPrefix followed by its value.
-	AuthHeader string  `gorm:"size:255;not null;default:'Authorization'"`
-	AuthPrefix string  `gorm:"size:255;not null;default:''"`
+	AuthHeader string  `gorm:"size:255;not null"`
+	AuthPrefix string  `gorm:"size:255;not null"`
 	SecretID   *string `gorm:"size:64;index"`
 	// OAuth signs in to the server with OAuth (its state is a ChatMCPOAuth)
 	// instead of sending the secret in AuthHeader. OAuthClientID is a client
 	// the user registered with the server, with its client secret in SecretID;
 	// empty registers one dynamically. OAuthScopes are space-separated.
-	OAuth         bool   `gorm:"column:oauth;not null;default:false"`
-	OAuthClientID string `gorm:"column:oauth_client_id;size:255;not null;default:''"`
-	OAuthScopes   string `gorm:"column:oauth_scopes;size:1024;not null;default:''"`
+	OAuth         bool   `gorm:"column:oauth;not null"`
+	OAuthClientID string `gorm:"column:oauth_client_id;size:255;not null"`
+	OAuthScopes   string `gorm:"column:oauth_scopes;size:1024;not null"`
 	// OAuthMetadataURL is the authorization server's metadata, for servers
 	// whose authorization server can't be discovered from their origin.
 	// OAuthAuthParams is a query string added to the authorization URL, e.g.
 	// access_type=offline for Google to give a refresh token.
-	OAuthMetadataURL string `gorm:"column:oauth_metadata_url;type:text;not null;default:''"`
-	OAuthAuthParams  string `gorm:"column:oauth_auth_params;type:text;not null;default:''"`
-	Enabled          bool   `gorm:"not null;default:true"`
+	OAuthMetadataURL string `gorm:"column:oauth_metadata_url;type:text;not null"`
+	OAuthAuthParams  string `gorm:"column:oauth_auth_params;type:text;not null"`
+	Disabled         bool   `gorm:"not null"`
 	// AllowedTools limits which of its tools the agent gets; empty is all.
 	AllowedTools []string `gorm:"type:text;serializer:json"`
 	CreatedAt    time.Time
@@ -405,20 +381,20 @@ type ChatMCPOAuth struct {
 	ChatID      string `gorm:"size:64;not null;index"`
 	// ClientID and ClientSecret are the client ave signs in with, registered
 	// for RedirectURI.
-	ClientID     string `gorm:"size:255;not null;default:''"`
-	ClientSecret string `gorm:"type:text;not null;default:''"`
-	RedirectURI  string `gorm:"type:text;not null;default:''"`
+	ClientID     string `gorm:"size:255;not null"`
+	ClientSecret string `gorm:"type:text;not null"`
+	RedirectURI  string `gorm:"type:text;not null"`
 
-	AccessToken  string `gorm:"type:text;not null;default:''"`
-	TokenType    string `gorm:"size:32;not null;default:''"`
-	RefreshToken string `gorm:"type:text;not null;default:''"`
-	Scope        string `gorm:"type:text;not null;default:''"`
+	AccessToken  string `gorm:"type:text;not null"`
+	TokenType    string `gorm:"size:32;not null"`
+	RefreshToken string `gorm:"type:text;not null"`
+	Scope        string `gorm:"type:text;not null"`
 	ExpiresAt    *time.Time
 
 	// State and CodeVerifier belong to a sign-in in progress, which the
 	// callback must complete before StateExpiresAt.
-	State          string `gorm:"size:128;not null;default:'';index"`
-	CodeVerifier   string `gorm:"size:255;not null;default:''"`
+	State          string `gorm:"size:128;not null;index"`
+	CodeVerifier   string `gorm:"size:255;not null"`
 	StateExpiresAt *time.Time
 	UpdatedAt      time.Time
 }
@@ -429,8 +405,3 @@ func (ChatMCPOAuth) TableName() string { return "chat_mcp_oauth" }
 func (o ChatMCPOAuth) SignedIn() bool {
 	return o.AccessToken != "" || o.RefreshToken != ""
 }
-
-func (m *ChatSecret) BeforeCreate(*gorm.DB) error    { setID(&m.ID, SecretIDName); return nil }
-func (m *ChatMCPServer) BeforeCreate(*gorm.DB) error { setID(&m.ID, MCPServerIDName); return nil }
-func (m *UserMemory) BeforeCreate(*gorm.DB) error    { setID(&m.ID, MemoryIDName); return nil }
-func (m *ChatFile) BeforeCreate(*gorm.DB) error      { setID(&m.ID, FileIDName); return nil }

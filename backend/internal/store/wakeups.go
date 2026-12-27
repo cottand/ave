@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/id"
 	"github.com/cottand/ave/internal/schedule"
 )
 
@@ -29,7 +30,7 @@ func (s *Store) CreateWakeup(ctx context.Context, chatID string, mode domain.Wak
 	if err != nil {
 		return domain.ChatWakeup{}, err
 	}
-	w := domain.ChatWakeup{ChatID: chatID, Cron: cron, Timezone: timezone, Mode: mode, Prompt: prompt, NextRunAt: &next}
+	w := domain.ChatWakeup{ID: id.New(domain.WakeupIDName), ChatID: chatID, Cron: cron, Timezone: timezone, Mode: mode, Prompt: prompt, NextRunAt: &next}
 	return w, s.db.WithContext(ctx).Create(&w).Error
 }
 
@@ -141,6 +142,7 @@ func (s *Store) FireWakeup(ctx context.Context, wakeupID string, now time.Time, 
 				return err
 			}
 			m := domain.UserMessage{
+				ID:        id.New(domain.UserMessageIDName),
 				Timestamp: now.UTC(),
 				Text:      w.Prompt,
 				ChatID:    w.ChatID,

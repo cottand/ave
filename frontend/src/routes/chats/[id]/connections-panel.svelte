@@ -357,7 +357,7 @@
 			<PlusIcon /> Header
 		</Button>
 		<label class="flex items-center gap-1.5 text-xs">
-			<input type="checkbox" bind:checked={d.enabled} /> Enabled
+			<input type="checkbox" bind:checked={() => !d.disabled, (on) => (d.disabled = !on)} /> Enabled
 		</label>
 	</div>
 {/snippet}
@@ -485,10 +485,10 @@
 								<label class="text-muted-foreground flex items-center gap-1 text-xs">
 									<input
 										type="checkbox"
-										checked={server.enabled}
+										checked={!server.disabled}
 										aria-label={`Enable ${server.name}`}
 										onchange={() =>
-											act(() => putJSON(`/api/chats/${chatId}/mcp/${server.id}`, { ...toBody(server), enabled: !server.enabled }))}
+											act(() => putJSON(`/api/chats/${chatId}/mcp/${server.id}`, { ...toBody(server), disabled: !server.disabled }))}
 									/>
 									on
 								</label>

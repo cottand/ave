@@ -12,6 +12,7 @@ import (
 	"github.com/cloudwego/eino/components/tool/utils"
 
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/id"
 	"github.com/cottand/ave/internal/sandbox"
 	"github.com/cottand/ave/internal/store"
 )
@@ -57,7 +58,7 @@ func (m *memoryTool) run(ctx context.Context, in MemoryInput) (string, error) {
 	}
 	switch in.Action {
 	case "add":
-		mem := domain.UserMemory{UserID: userID, Kind: domain.MemoryKind(in.Kind), Title: strings.TrimSpace(in.Title), Content: strings.TrimSpace(in.Content)}
+		mem := domain.UserMemory{ID: id.New(domain.MemoryIDName), UserID: userID, Kind: domain.MemoryKind(in.Kind), Title: strings.TrimSpace(in.Title), Content: strings.TrimSpace(in.Content)}
 		if err := m.check(ctx, mem, ""); err != nil {
 			return "", err
 		}

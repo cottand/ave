@@ -3,11 +3,15 @@ package store
 import (
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
+	"gorm.io/gorm/schema"
+
 	"github.com/cottand/ave/internal/config"
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/id"
 )
 
 func TestChatSettings(t *testing.T) {
@@ -20,7 +24,7 @@ func TestChatSettings(t *testing.T) {
 	if err := st.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
-	a, b := domain.Chat{}, domain.Chat{}
+	a, b := domain.Chat{ID: id.New(domain.ChatIDName)}, domain.Chat{ID: id.New(domain.ChatIDName)}
 	for _, c := range []*domain.Chat{&a, &b} {
 		if err := st.db.Create(c).Error; err != nil {
 			t.Fatal(err)
@@ -111,5 +115,84 @@ func TestUsersAndSessions(t *testing.T) {
 	}
 	if _, err := st.SessionUser(ctx, "live", now); err != ErrNoSession {
 		t.Fatalf("deleted sessions must not sign in, got %v", err)
+	}
+}
+
+func TestIDPrefixes(t *testing.T) {
+	st, err := Open(config.Database{Path: filepath.Join(t.TempDir(), "ave.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	prefixes := map[any]string{
+		&domain.Chat{}:          domain.ChatIDName,
+		&domain.Bot{}:           domain.BotIDName,
+		&domain.User{}:          domain.UserIDName,
+		&domain.UserMessage{}:   domain.UserMessageIDName,
+		&domain.BotMessage{}:    domain.BotMessageIDName,
+		&domain.Turn{}:          domain.TurnIDName,
+		&domain.ToolApproval{}:  domain.ApprovalIDName,
+		&domain.ChatWakeup{}:    domain.WakeupIDName,
+		&domain.UserMemory{}:    domain.MemoryIDName,
+		&domain.ChatFile{}:      domain.FileIDName,
+		&domain.ChatSummary{}:   domain.SummaryIDName,
+		&domain.ChatSecret{}:    domain.SecretIDName,
+		&domain.ChatMCPServer{}: domain.MCPServerIDName,
+	}
+	for model, prefix := range prefixes {
+		s, err := schema.Parse(model, &sync.Map{}, st.db.NamingStrategy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "id GLOB '" + prefix + "_?*'"
+		found := false
+		for _, c := range s.ParseCheckConstraints() {
+			found = found || (c.Field != nil && c.Field.DBName == "id" && c.Constraint == want)
+		}
+		if !found {
+			t.Errorf("%s.id should be checked with %q", s.Table, want)
+		}
+	}
+
+	for _, bad := range []string{"", "chat_", id.New(domain.TurnIDName)} {
+		if err := st.db.Create(&domain.Chat{ID: bad}).Error; err == nil {
+			t.Errorf("a chat with ID %q should be refused", bad)
+		}
+	}
+	if err := st.db.Create(&domain.Chat{ID: id.New(domain.ChatIDName)}).Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDisabledMCPServer(t *testing.T) {
+	st, err := Open(config.Database{Path: filepath.Join(t.TempDir(), "ave.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_, chat, err := st.CreateUser(t.Context(), "nico", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := domain.ChatMCPServer{ID: id.New(domain.MCPServerIDName), ChatID: chat.ID, Name: "off", URL: "https://mcp.example/mcp", Transport: domain.MCPSSE, Disabled: true}
+	if err := st.CreateMCPServer(t.Context(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := st.ChatMCPServers(t.Context(), chat.ID, true); err != nil || len(on) != 0 {
+		t.Fatalf("a server added disabled must stay disabled, got %+v %v", on, err)
+	}
+	m.Disabled = false
+	if err := st.UpdateMCPServer(t.Context(), &m); err != nil {
+		t.Fatal(err)
+	}
+	if on, err := st.ChatMCPServers(t.Context(), chat.ID, true); err != nil || len(on) != 1 {
+		t.Fatalf("an enabled server should be listed, got %+v %v", on, err)
 	}
 }

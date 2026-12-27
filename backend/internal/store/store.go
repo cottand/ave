@@ -15,6 +15,7 @@ import (
 
 	"github.com/cottand/ave/internal/config"
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/id"
 	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -87,7 +88,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 // EnsureBot returns the bot with the given name, creating it if missing.
 func (s *Store) EnsureBot(ctx context.Context, name string) (domain.Bot, error) {
 	bot := domain.Bot{Name: name}
-	err := s.db.WithContext(ctx).Where("name = ?", name).FirstOrCreate(&bot).Error
+	err := s.db.WithContext(ctx).Where("name = ?", name).Attrs(domain.Bot{ID: id.New(domain.BotIDName)}).FirstOrCreate(&bot).Error
 	return bot, err
 }
 
@@ -146,6 +147,7 @@ func (s *Store) ChatMessages(ctx context.Context, chatID string) ([]Message, err
 
 func (s *Store) AddUserMessage(ctx context.Context, chatID string, user domain.User, text string, choice domain.Choice) (Message, error) {
 	m := domain.UserMessage{
+		ID:        id.New(domain.UserMessageIDName),
 		Timestamp: time.Now().UTC(),
 		Text:      text,
 		ChatID:    chatID,
@@ -214,7 +216,7 @@ func (s *Store) ClaimTurn(ctx context.Context, chatID string) (*domain.Turn, err
 			Update("status", domain.TurnSuperseded).Error; err != nil {
 			return err
 		}
-		created := domain.Turn{ChatID: chatID, Status: domain.TurnPending}
+		created := domain.Turn{ID: id.New(domain.TurnIDName), ChatID: chatID, Status: domain.TurnPending}
 		if err := tx.Create(&created).Error; err != nil {
 			return err
 		}
@@ -273,6 +275,7 @@ func (s *Store) CompleteTurn(ctx context.Context, turn *domain.Turn, bot domain.
 			return err
 		}
 		msg := domain.BotMessage{
+			ID:        id.New(domain.BotMessageIDName),
 			Timestamp: now,
 			Text:      out.Text,
 			ChatID:    turn.ChatID,
@@ -628,7 +631,7 @@ func (s *Store) CreateUser(ctx context.Context, name, passwordHash string) (doma
 	if name == "" || utf8.RuneCountInString(name) > 64 {
 		return domain.User{}, domain.Chat{}, ErrInvalidName
 	}
-	user := domain.User{Name: name, PasswordHash: passwordHash}
+	user := domain.User{ID: id.New(domain.UserIDName), Name: name, PasswordHash: passwordHash}
 	var chat domain.Chat
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var taken int64
@@ -641,7 +644,7 @@ func (s *Store) CreateUser(ctx context.Context, name, passwordHash string) (doma
 		if err := tx.Create(&user).Error; err != nil {
 			return err
 		}
-		chat = domain.Chat{UserID: user.ID}
+		chat = domain.Chat{ID: id.New(domain.ChatIDName), UserID: user.ID}
 		return tx.Create(&chat).Error
 	})
 	return user, chat, err

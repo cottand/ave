@@ -7,6 +7,7 @@ import (
 
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
+	"github.com/cottand/ave/internal/id"
 	"github.com/cottand/ave/internal/store"
 )
 
@@ -27,6 +28,7 @@ func (s *Approver) Check(ctx context.Context, call guard.Call) (guard.Verdict, e
 	out := guard.Decide(ctx, run, call, s.Classifier)
 
 	a := &domain.ToolApproval{
+		ID:        id.New(domain.ApprovalIDName),
 		ChatID:    run.ChatID,
 		TurnID:    run.TurnID,
 		CallID:    call.CallID,

@@ -15,8 +15,8 @@
   start schema, edited in place, and the dev DB (`.dev/ave.db`) is deleted when the schema changes.
 - **Domain** (`internal/domain`): `Chat`, `User`, `Bot`, `UserMessage`, `BotMessage`. Messages have a timestamp, text,
   a chat, and a user or bot author. The API merges both message kinds into one timeline sorted by timestamp.
-- **IDs** (`internal/id`): `<prefix>_<base58check(uuidv7)>`, with prefixes `chat`, `user`, `bot`, `usermsg`, `botmsg` and
-  `turn`. IDs are set in GORM `BeforeCreate` hooks.
+- **IDs** (`internal/id`): `<prefix>_<base58check(uuidv7)>`, with a prefix per table (`chat`, `user`, `turn`, …,
+  the `*IDName` constants in `domain`). A row's ID is set with `id.New` where its struct is built, and a check constraint refuses an ID without its table's prefix.
 - **Agents** (`internal/agent`): the bot runs on [Eino](https://github.com/cloudwego/eino) (v0.9, the Beta
   `AgenticMessage` path). `agent.New` builds an `adk.NewTypedChatModelAgent[*schema.AgenticMessage]` from an Eino
   model, the tools and the system prompt. Eino owns the tool loop, and middleware (e.g. summarization) can be added as
@@ -114,7 +114,7 @@
     attributes come only from stored messages, so a replayed transcript keeps its cached prefix. New metadata goes in
     as attributes.
 - **MCP connectors** (`internal/agent/tools/mcp.go`): per-chat remote MCP servers (`chat_mcp_servers`: name, URL,
-  Streamable HTTP or SSE, headers, auth header and prefix, `secret_id`, enabled, allowed tools) and `chat_secrets`
+  Streamable HTTP or SSE, headers, auth header and prefix, `secret_id`, disabled, allowed tools) and `chat_secrets`
   (name and value; plain text for now, and never returned by the API). Users manage both in the UI's Connections
   drawer, where Test connects and lists the tools.
   - Each turn connects to the chat's enabled servers (eino-ext `components/tool/mcp` over `mark3labs/mcp-go`) and runs

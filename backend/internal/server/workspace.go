@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/id"
 	"github.com/cottand/ave/internal/store"
 )
 
@@ -80,7 +81,7 @@ func (h *handlers) addMemory(c *gin.Context) {
 	if !ok {
 		return
 	}
-	m := domain.UserMemory{UserID: owner, Kind: req.Kind, Title: req.Title, Content: req.Content}
+	m := domain.UserMemory{ID: id.New(domain.MemoryIDName), UserID: owner, Kind: req.Kind, Title: req.Title, Content: req.Content}
 	if err := h.store.AddMemory(c.Request.Context(), &m); err != nil {
 		internalError(c, err)
 		return

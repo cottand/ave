@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/id"
 	"github.com/cottand/ave/internal/turns"
 )
 
@@ -36,14 +37,14 @@ func TestConnectionsAPI(t *testing.T) {
 		t.Fatalf("duplicate names = %d", code)
 	}
 
-	server := map[string]any{"name": "github", "url": "https://api.example.com/mcp", "transport": "streamable_http", "secretId": sec.ID, "enabled": true}
+	server := map[string]any{"name": "github", "url": "https://api.example.com/mcp", "transport": "streamable_http", "secretId": sec.ID}
 	code, body = do(http.MethodPost, base+"/mcp", server)
 	if code != http.StatusCreated {
 		t.Fatalf("add server = %d %s", code, body)
 	}
 	var created mcpJSON
 	_ = json.Unmarshal([]byte(body), &created)
-	if created.AuthHeader != "Authorization" || !created.Enabled {
+	if created.AuthHeader != "Authorization" || created.Disabled {
 		t.Fatalf("defaults: %+v", created)
 	}
 	for name, bad := range map[string]map[string]any{
@@ -83,8 +84,8 @@ func TestOAuthCallback(t *testing.T) {
 		t.Fatalf("an unknown state = %d %s", w.Code, loc)
 	}
 
-	srv := domain.ChatMCPServer{ChatID: me.ChatID, Name: "demo", URL: "https://mcp.example/mcp", Transport: domain.MCPStreamableHTTP, OAuth: true}
-	if err := st.SaveMCPServer(t.Context(), &srv); err != nil {
+	srv := domain.ChatMCPServer{ID: id.New(domain.MCPServerIDName), ChatID: me.ChatID, Name: "demo", URL: "https://mcp.example/mcp", Transport: domain.MCPStreamableHTTP, OAuth: true}
+	if err := st.CreateMCPServer(t.Context(), &srv); err != nil {
 		t.Fatal(err)
 	}
 	expires := time.Now().Add(time.Minute)
@@ -101,8 +102,8 @@ func TestOAuthCallback(t *testing.T) {
 		t.Fatal("a refused sign-in must end it")
 	}
 
-	plain := domain.ChatMCPServer{ChatID: me.ChatID, Name: "plain", URL: "https://mcp.example/mcp", Transport: domain.MCPStreamableHTTP}
-	if err := st.SaveMCPServer(t.Context(), &plain); err != nil {
+	plain := domain.ChatMCPServer{ID: id.New(domain.MCPServerIDName), ChatID: me.ChatID, Name: "plain", URL: "https://mcp.example/mcp", Transport: domain.MCPStreamableHTTP}
+	if err := st.CreateMCPServer(t.Context(), &plain); err != nil {
 		t.Fatal(err)
 	}
 	if w := request(r, http.MethodPost, "/api/chats/"+me.ChatID+"/mcp/"+plain.ID+"/oauth", nil, cookie); w.Code != http.StatusBadRequest {

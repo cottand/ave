@@ -13,6 +13,7 @@ import (
 
 	"github.com/cottand/ave/internal/agent"
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/id"
 )
 
 func TestTurnUsesChatMCPTools(t *testing.T) {
@@ -33,13 +34,13 @@ func TestTurnUsesChatMCPTools(t *testing.T) {
 
 	f := toolSetup(t, callThenEcho("demo__whoami", `{}`))
 	ctx := t.Context()
-	secret := &domain.ChatSecret{ChatID: f.chat.ID, Name: "demo token", Value: token}
+	secret := &domain.ChatSecret{ID: id.New(domain.SecretIDName), ChatID: f.chat.ID, Name: "demo token", Value: token}
 	if err := f.st.AddSecret(ctx, secret); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.SaveMCPServer(ctx, &domain.ChatMCPServer{
-		ChatID: f.chat.ID, Name: "demo", URL: srv.URL, Transport: domain.MCPStreamableHTTP,
-		AuthHeader: "X-Token", AuthPrefix: "Token ", SecretID: &secret.ID, Enabled: true,
+	if err := f.st.CreateMCPServer(ctx, &domain.ChatMCPServer{
+		ID: id.New(domain.MCPServerIDName), ChatID: f.chat.ID, Name: "demo", URL: srv.URL, Transport: domain.MCPStreamableHTTP,
+		AuthHeader: "X-Token", AuthPrefix: "Token ", SecretID: &secret.ID,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -79,8 +80,8 @@ func TestTurnSurvivesABrokenMCPServer(t *testing.T) {
 	f := toolSetup(t, func(n int, input []*schema.AgenticMessage) (*schema.AgenticMessage, error) {
 		return agent.AssistantMessage("fine"), nil
 	})
-	if err := f.st.SaveMCPServer(t.Context(), &domain.ChatMCPServer{
-		ChatID: f.chat.ID, Name: "down", URL: "http://127.0.0.1:1/mcp", Transport: domain.MCPStreamableHTTP, Enabled: true,
+	if err := f.st.CreateMCPServer(t.Context(), &domain.ChatMCPServer{
+		ID: id.New(domain.MCPServerIDName), ChatID: f.chat.ID, Name: "down", URL: "http://127.0.0.1:1/mcp", Transport: domain.MCPStreamableHTTP,
 	}); err != nil {
 		t.Fatal(err)
 	}

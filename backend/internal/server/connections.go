@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/cottand/ave/internal/agent/tools"
 	"github.com/cottand/ave/internal/domain"
+	"github.com/cottand/ave/internal/id"
 	"github.com/cottand/ave/internal/store"
 )
 
@@ -48,7 +50,7 @@ func (h *handlers) addSecret(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "a secret needs a name and a value"})
 		return
 	}
-	sec := domain.ChatSecret{ChatID: chatID, Name: strings.TrimSpace(req.Name), Value: req.Value}
+	sec := domain.ChatSecret{ID: id.New(domain.SecretIDName), ChatID: chatID, Name: strings.TrimSpace(req.Name), Value: req.Value}
 	err := h.store.AddSecret(c.Request.Context(), &sec)
 	switch {
 	case errors.Is(err, store.ErrSecretExists):
@@ -88,7 +90,7 @@ type mcpJSON struct {
 	OAuthScopes  string              `json:"oauthScopes"`
 	OAuthMeta    string              `json:"oauthMetadataUrl"`
 	OAuthParams  string              `json:"oauthAuthParams"`
-	Enabled      bool                `json:"enabled"`
+	Disabled     bool                `json:"disabled"`
 	AllowedTools []string            `json:"allowedTools"`
 	// SignedIn is whether the user has signed in to an OAuth server; the
 	// server ignores it in requests.
@@ -100,7 +102,7 @@ func toMCPJSON(m domain.ChatMCPServer, signedIn bool) mcpJSON {
 		ID: m.ID, Name: m.Name, URL: m.URL, Transport: m.Transport, Headers: nonNilMap(m.Headers),
 		AuthHeader: m.AuthHeader, AuthPrefix: m.AuthPrefix, SecretID: m.SecretID,
 		OAuth: m.OAuth, OAuthClient: m.OAuthClientID, OAuthScopes: m.OAuthScopes,
-		OAuthMeta: m.OAuthMetadataURL, OAuthParams: m.OAuthAuthParams, Enabled: m.Enabled,
+		OAuthMeta: m.OAuthMetadataURL, OAuthParams: m.OAuthAuthParams, Disabled: m.Disabled,
 		AllowedTools: nonNil(m.AllowedTools), SignedIn: m.OAuth && signedIn,
 	}
 }
@@ -126,8 +128,8 @@ func (h *handlers) chatMCPServers(c *gin.Context) {
 
 var mcpName = regexp.MustCompile(`^[a-z0-9-]{1,16}$`)
 
-// bindMCP reads and checks an MCP server from the request, for chatID.
-func (h *handlers) bindMCP(c *gin.Context, chatID string) (domain.ChatMCPServer, bool) {
+// bindMCP reads and checks MCP server mcpID of chatID from the request.
+func (h *handlers) bindMCP(c *gin.Context, chatID, mcpID string) (domain.ChatMCPServer, bool) {
 	var req mcpJSON
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
@@ -171,22 +173,22 @@ func (h *handlers) bindMCP(c *gin.Context, chatID string) (domain.ChatMCPServer,
 		}
 	}
 	return domain.ChatMCPServer{
-		ChatID: chatID, Name: req.Name, URL: u.String(), Transport: req.Transport, Headers: req.Headers,
+		ID: mcpID, ChatID: chatID, Name: req.Name, URL: u.String(), Transport: req.Transport, Headers: req.Headers,
 		AuthHeader: cmp.Or(strings.TrimSpace(req.AuthHeader), "Authorization"), AuthPrefix: req.AuthPrefix,
 		SecretID: req.SecretID, OAuth: req.OAuth, OAuthClientID: strings.TrimSpace(req.OAuthClient),
 		OAuthScopes:      strings.Join(strings.Fields(req.OAuthScopes), " "),
 		OAuthMetadataURL: strings.TrimSpace(req.OAuthMeta), OAuthAuthParams: req.OAuthParams,
-		Enabled: req.Enabled, AllowedTools: req.AllowedTools,
+		Disabled: req.Disabled, AllowedTools: req.AllowedTools,
 	}, true
 }
 
 func (h *handlers) addMCPServer(c *gin.Context) {
 	chatID := c.Param("id")
-	m, ok := h.bindMCP(c, chatID)
+	m, ok := h.bindMCP(c, chatID, id.New(domain.MCPServerIDName))
 	if !ok {
 		return
 	}
-	h.saveMCP(c, &m, http.StatusCreated)
+	h.saveMCP(c, &m, h.store.CreateMCPServer, http.StatusCreated)
 }
 
 func (h *handlers) updateMCPServer(c *gin.Context) {
@@ -199,11 +201,11 @@ func (h *handlers) updateMCPServer(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
-	m, ok := h.bindMCP(c, chatID)
+	m, ok := h.bindMCP(c, chatID, existing.ID)
 	if !ok {
 		return
 	}
-	m.ID, m.CreatedAt = existing.ID, existing.CreatedAt
+	m.CreatedAt = existing.CreatedAt
 	// A sign-in is for one server and client: changing either signs out.
 	if existing.URL != m.URL || existing.OAuth != m.OAuth || existing.OAuthClientID != m.OAuthClientID ||
 		existing.OAuthMetadataURL != m.OAuthMetadataURL {
@@ -212,11 +214,11 @@ func (h *handlers) updateMCPServer(c *gin.Context) {
 			return
 		}
 	}
-	h.saveMCP(c, &m, http.StatusOK)
+	h.saveMCP(c, &m, h.store.UpdateMCPServer, http.StatusOK)
 }
 
-func (h *handlers) saveMCP(c *gin.Context, m *domain.ChatMCPServer, status int) {
-	err := h.store.SaveMCPServer(c.Request.Context(), m)
+func (h *handlers) saveMCP(c *gin.Context, m *domain.ChatMCPServer, save func(context.Context, *domain.ChatMCPServer) error, status int) {
+	err := save(c.Request.Context(), m)
 	switch {
 	case errors.Is(err, store.ErrMCPExists):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})

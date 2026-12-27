@@ -66,7 +66,7 @@ func (s *Store) DeleteSecret(ctx context.Context, chatID, secretID string) error
 func (s *Store) ChatMCPServers(ctx context.Context, chatID string, enabledOnly bool) ([]domain.ChatMCPServer, error) {
 	q := s.db.WithContext(ctx).Where("chat_id = ?", chatID)
 	if enabledOnly {
-		q = q.Where("enabled = ?", true)
+		q = q.Where("disabled = ?", false)
 	}
 	var out []domain.ChatMCPServer
 	return out, q.Order("name").Find(&out).Error
@@ -81,15 +81,17 @@ func (s *Store) GetMCPServer(ctx context.Context, chatID, mcpID string) (domain.
 	return m, err
 }
 
-// SaveMCPServer creates or updates an MCP server.
-func (s *Store) SaveMCPServer(ctx context.Context, m *domain.ChatMCPServer) error {
-	var err error
-	if m.ID == "" {
-		err = s.db.WithContext(ctx).Create(m).Error
-	} else {
-		// Save would leave out a false Enabled; select every column.
-		err = s.db.WithContext(ctx).Select("*").Omit("created_at").Updates(m).Error
+func (s *Store) CreateMCPServer(ctx context.Context, m *domain.ChatMCPServer) error {
+	err := s.db.WithContext(ctx).Create(m).Error
+	if isUniqueViolation(err) {
+		return ErrMCPExists
 	}
+	return err
+}
+
+func (s *Store) UpdateMCPServer(ctx context.Context, m *domain.ChatMCPServer) error {
+	// Save would leave out a false Enabled; select every column.
+	err := s.db.WithContext(ctx).Select("*").Omit("created_at").Updates(m).Error
 	if isUniqueViolation(err) {
 		return ErrMCPExists
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
+	"github.com/cottand/ave/internal/id"
 	"github.com/cottand/ave/internal/store"
 )
 
@@ -133,6 +134,7 @@ func (a *AskUser) InvokableRun(ctx context.Context, args string, _ ...tool.Optio
 		return "", errors.New("no turn in context")
 	}
 	q := &domain.ToolApproval{
+		ID:        id.New(domain.ApprovalIDName),
 		ChatID:    run.ChatID,
 		TurnID:    run.TurnID,
 		CallID:    compose.GetToolCallID(ctx),
