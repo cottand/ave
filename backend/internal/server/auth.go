@@ -19,7 +19,11 @@ const (
 	sessionTTL    = 30 * 24 * time.Hour
 
 	userKey = "ave.user"
+
+	accessLogoutURL = "/cdn-cgi/access/logout"
 )
+
+var errUnlinked = errors.New("no ave account is linked to this Cloudflare Access email yet")
 
 // crossOrigin refuses state-changing requests from other sites, so a page
 // the user visits can't act on ave through their browser. Session cookies
@@ -41,8 +45,20 @@ type loginRequest struct {
 }
 
 type loginJSON struct {
-	User   authorJSON `json:"user"`
-	ChatID string     `json:"chatId"`
+	User   userJSON `json:"user"`
+	ChatID string   `json:"chatId"`
+}
+
+// userJSON is the signed-in user, with the Cloudflare Access email linked
+// to them, if any.
+type userJSON struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email,omitempty"`
+}
+
+func toUserJSON(u domain.User) userJSON {
+	return userJSON{ID: u.ID, Name: u.Name, Email: u.Email}
 }
 
 // login signs a user in with their name and password.
@@ -86,7 +102,9 @@ func (h *handlers) signupStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, status)
 }
 
-// signup creates a user with their chat, and signs them in.
+// signup creates a user with their chat, and signs them in. Through
+// Cloudflare Access the user is linked to its email, and needs a password
+// only to sign in without Access.
 func (h *handlers) signup(c *gin.Context) {
 	var req loginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -102,17 +120,24 @@ func (h *handlers) signup(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "sign-ups are closed"})
 		return
 	}
-	hash, err := auth.HashPassword(req.Password)
+	email, err := h.accessEmail(c)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid Cloudflare Access token"})
 		return
 	}
-	user, _, err := h.store.CreateUser(c.Request.Context(), req.Name, hash)
+	var hash string
+	if email == "" || req.Password != "" {
+		if hash, err = auth.HashPassword(req.Password); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	user, _, err := h.store.CreateLinkedUser(c.Request.Context(), req.Name, email, hash)
 	switch {
 	case errors.Is(err, store.ErrInvalidName):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
-	case errors.Is(err, store.ErrNameTaken):
+	case errors.Is(err, store.ErrNameTaken), errors.Is(err, store.ErrEmailTaken):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	case err != nil:
@@ -128,7 +153,19 @@ func (h *handlers) signupState(c *gin.Context) (signupJSON, error) {
 }
 
 // startSession signs the browser in as user, answering with who they are.
+// A request through Cloudflare Access also links its email to the user.
 func (h *handlers) startSession(c *gin.Context, user domain.User) {
+	if email, err := h.accessEmail(c); err == nil && email != "" {
+		err := h.store.LinkEmail(c.Request.Context(), user.ID, email)
+		switch {
+		case errors.Is(err, store.ErrEmailTaken):
+			c.JSON(http.StatusConflict, gin.H{"error": "your Cloudflare Access email is linked to another user"})
+			return
+		case err != nil:
+			internalError(c, err)
+			return
+		}
+	}
 	token, hash, err := auth.NewToken()
 	if err != nil {
 		internalError(c, err)
@@ -150,6 +187,12 @@ func (h *handlers) logout(c *gin.Context) {
 		}
 	}
 	setSessionCookie(c, "", -1)
+	// Cloudflare would sign the browser straight back in, so it has to sign
+	// out there too.
+	if email, err := h.accessEmail(c); err == nil && email != "" {
+		c.JSON(http.StatusOK, gin.H{"logoutUrl": accessLogoutURL})
+		return
+	}
 	c.Status(http.StatusNoContent)
 }
 
@@ -164,7 +207,7 @@ func (h *handlers) writeMe(c *gin.Context, user domain.User) {
 		internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, loginJSON{User: authorJSON{ID: user.ID, Name: user.Name}, ChatID: chat.ID})
+	c.JSON(http.StatusOK, loginJSON{User: toUserJSON(user), ChatID: chat.ID})
 }
 
 func setSessionCookie(c *gin.Context, token string, ttl time.Duration) {
@@ -179,15 +222,25 @@ func setSessionCookie(c *gin.Context, token string, ttl time.Duration) {
 	})
 }
 
-// requireUser lets only signed-in requests through, with their user.
+// requireUser lets only signed-in requests through, with their user. A
+// request through Cloudflare Access is signed in by its token; others need a
+// session.
 func (h *handlers) requireUser(c *gin.Context) {
-	token, err := c.Cookie(sessionCookie)
-	if err != nil || token == "" {
-		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": store.ErrNoSession.Error()})
+	email, err := h.accessEmail(c)
+	if err != nil {
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid Cloudflare Access token"})
 		return
 	}
-	user, err := h.store.SessionUser(c.Request.Context(), auth.HashToken(token), time.Now())
+	var user domain.User
+	if email != "" {
+		user, err = h.accessUser(c, email)
+	} else {
+		user, err = h.sessionUser(c)
+	}
 	switch {
+	case errors.Is(err, errUnlinked):
+		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": err.Error(), "accessEmail": email})
+		return
 	case errors.Is(err, store.ErrNoSession):
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 		return
@@ -198,6 +251,49 @@ func (h *handlers) requireUser(c *gin.Context) {
 	}
 	c.Set(userKey, user)
 	c.Next()
+}
+
+// accessEmail is the verified email of the request's Cloudflare Access
+// token, or empty when Access is off or the request has no token.
+func (h *handlers) accessEmail(c *gin.Context) (string, error) {
+	token := c.GetHeader(auth.AccessHeader)
+	if h.access == nil || token == "" {
+		return "", nil
+	}
+	return h.access.Email(c.Request.Context(), token)
+}
+
+// accessUser is the user email is linked to. An unlinked email is linked to
+// the browser's signed-in user, if any.
+func (h *handlers) accessUser(c *gin.Context, email string) (domain.User, error) {
+	ctx := c.Request.Context()
+	user, err := h.store.UserByEmail(ctx, email)
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return user, err
+	}
+	user, err = h.sessionUser(c)
+	switch {
+	case errors.Is(err, store.ErrNoSession):
+		return user, errUnlinked
+	case err != nil:
+		return user, err
+	}
+	if err := h.store.LinkEmail(ctx, user.ID, email); err != nil {
+		return user, err
+	}
+	if user.Email == "" {
+		user.Email = email
+	}
+	return user, nil
+}
+
+// sessionUser is the user the browser's session cookie signs in.
+func (h *handlers) sessionUser(c *gin.Context) (domain.User, error) {
+	token, err := c.Cookie(sessionCookie)
+	if err != nil || token == "" {
+		return domain.User{}, store.ErrNoSession
+	}
+	return h.store.SessionUser(c.Request.Context(), auth.HashToken(token), time.Now())
 }
 
 // requireChat lets through only requests for a chat the user owns. Other

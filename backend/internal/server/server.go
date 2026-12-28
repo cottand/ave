@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cottand/ave/internal/agent"
+	"github.com/cottand/ave/internal/auth"
 	"github.com/cottand/ave/internal/browser"
 	"github.com/cottand/ave/internal/domain"
 	"github.com/cottand/ave/internal/guard"
@@ -37,6 +38,8 @@ type Options struct {
 	Lease   *browser.Lease
 	// AllowSignup lets anyone sign up; otherwise only the first user can.
 	AllowSignup bool
+	// Access signs in requests through Cloudflare Access; nil when off.
+	Access *auth.Access
 }
 
 func init() {
@@ -55,6 +58,7 @@ func New(opts Options) *gin.Engine {
 	h := &handlers{
 		dev: opts.Dev, store: opts.Store, turns: opts.Turns, hub: opts.Hub, agents: opts.Agents,
 		sandbox: opts.Sandbox, lease: opts.Lease, browserPort: browser.StreamPort, allowSignup: opts.AllowSignup,
+		access: opts.Access,
 	}
 	h.routes(r)
 
@@ -140,6 +144,7 @@ type handlers struct {
 	// browserPort is agent-browser's stream port inside the sandbox.
 	browserPort int
 	allowSignup bool
+	access      *auth.Access
 }
 
 // agentJSON is what the pickers offer: every available agent kind with its
@@ -248,13 +253,13 @@ func toSummaryJSON(s domain.ChatSummary) messageJSON {
 }
 
 type chatDetailJSON struct {
-	ID   string      `json:"id"`
-	User *authorJSON `json:"user"`
+	ID   string    `json:"id"`
+	User *userJSON `json:"user"`
 }
 
 func (h *handlers) getChat(c *gin.Context) {
-	user := currentUser(c)
-	c.JSON(http.StatusOK, chatDetailJSON{ID: c.Param("id"), User: &authorJSON{ID: user.ID, Name: user.Name}})
+	u := toUserJSON(currentUser(c))
+	c.JSON(http.StatusOK, chatDetailJSON{ID: c.Param("id"), User: &u})
 }
 
 type sendMessageRequest struct {

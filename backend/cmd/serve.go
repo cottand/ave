@@ -20,6 +20,7 @@ import (
 	"github.com/cottand/ave/internal/agent/models/claudecli"
 	"github.com/cottand/ave/internal/agent/models/fake"
 	"github.com/cottand/ave/internal/agent/tools"
+	"github.com/cottand/ave/internal/auth"
 	"github.com/cottand/ave/internal/browser"
 	"github.com/cottand/ave/internal/config"
 	"github.com/cottand/ave/internal/domain"
@@ -99,11 +100,18 @@ var serveCmd = &cobra.Command{
 		scheduler := &wakeups.Scheduler{Store: st, Agents: agents, Kick: runner.Kick, Publish: hub.Publish}
 		go scheduler.Run(ctx)
 
+		var access *auth.Access
+		if cfg.Auth.CloudflareAccess.Enabled {
+			if access, err = auth.NewAccess(ctx, cfg.Auth.CloudflareAccess); err != nil {
+				return err
+			}
+		}
+
 		srv := &http.Server{
 			Addr: cfg.Listen.Addr(),
 			Handler: server.New(server.Options{
 				Dev: dev, Store: st, Turns: runner, Hub: hub, Agents: agents, Sandbox: provider, Lease: lease,
-				AllowSignup: cfg.Auth.AllowSignup,
+				AllowSignup: cfg.Auth.AllowSignup, Access: access,
 			}),
 			// Request contexts end on shutdown so long-lived event streams close.
 			BaseContext: func(net.Listener) context.Context { return ctx },

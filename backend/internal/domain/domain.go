@@ -45,6 +45,9 @@ type Bot struct {
 type User struct {
 	ID   string `gorm:"primaryKey;size:64;check:id GLOB 'user_?*'"`
 	Name string `gorm:"size:255;not null;uniqueIndex"`
+	// Email is the lowercased email a Cloudflare Access sign-in links to
+	// the user; empty until one does.
+	Email string `gorm:"size:255;not null;uniqueIndex:,where:email != ''"`
 	// PasswordHash is an auth.HashPassword hash; empty matches no password.
 	PasswordHash string `gorm:"size:255;not null"`
 }

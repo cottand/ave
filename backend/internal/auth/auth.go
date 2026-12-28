@@ -1,4 +1,5 @@
-// Package auth hashes passwords and session tokens.
+// Package auth hashes passwords and session tokens, and verifies Cloudflare
+// Access tokens.
 package auth
 
 import (

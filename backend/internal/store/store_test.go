@@ -118,6 +118,47 @@ func TestUsersAndSessions(t *testing.T) {
 	}
 }
 
+func TestLinkEmail(t *testing.T) {
+	ctx := t.Context()
+	st := openStore(t)
+	if err := st.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	alice, _, err := st.CreateUser(ctx, "alice", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, _, err := st.CreateUser(ctx, "bob", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UserByEmail(ctx, ""); err == nil {
+		t.Fatal("an empty email must match no user")
+	}
+	if err := st.LinkEmail(ctx, alice.ID, "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.LinkEmail(ctx, alice.ID, "other@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := st.UserByEmail(ctx, "alice@example.com"); err != nil || found.ID != alice.ID {
+		t.Fatalf("a link must not be replaced, got %+v %v", found, err)
+	}
+	if err := st.LinkEmail(ctx, bob.ID, "alice@example.com"); err != ErrEmailTaken {
+		t.Fatalf("linking a taken email = %v", err)
+	}
+	if _, _, err := st.CreateLinkedUser(ctx, "carol", "alice@example.com", ""); err != ErrEmailTaken {
+		t.Fatalf("creating a user with a taken email = %v", err)
+	}
+	carol, _, err := st.CreateLinkedUser(ctx, "carol", "carol@example.com", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found, err := st.UserByEmail(ctx, "carol@example.com"); err != nil || found.ID != carol.ID {
+		t.Fatalf("a linked user = %+v %v", found, err)
+	}
+}
+
 func TestIDPrefixes(t *testing.T) {
 	st, err := Open(config.Database{Path: filepath.Join(t.TempDir(), "ave.db")})
 	if err != nil {

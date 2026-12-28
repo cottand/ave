@@ -589,26 +589,40 @@ var (
 	ErrInvalidName = errors.New("name must be between 1 and 64 characters")
 	ErrNameTaken   = errors.New("that name is taken")
 	ErrNoSession   = errors.New("not signed in")
+	ErrEmailTaken  = errors.New("that email is linked to another user")
 )
 
 // CreateUser creates a user and their chat. Names are unique regardless of
 // case. Each user has one chat for now.
 func (s *Store) CreateUser(ctx context.Context, name, passwordHash string) (domain.User, domain.Chat, error) {
-	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > 64 {
+	return s.createUser(ctx, domain.User{Name: name, PasswordHash: passwordHash})
+}
+
+// CreateLinkedUser creates a user and their chat, with a verified email
+// linked to the user.
+func (s *Store) CreateLinkedUser(ctx context.Context, name, email, passwordHash string) (domain.User, domain.Chat, error) {
+	return s.createUser(ctx, domain.User{Name: name, Email: email, PasswordHash: passwordHash})
+}
+
+func (s *Store) createUser(ctx context.Context, user domain.User) (domain.User, domain.Chat, error) {
+	user.Name = strings.TrimSpace(user.Name)
+	if user.Name == "" || utf8.RuneCountInString(user.Name) > 64 {
 		return domain.User{}, domain.Chat{}, ErrInvalidName
 	}
-	user := domain.User{ID: id.New(domain.UserIDName), Name: name, PasswordHash: passwordHash}
+	user.ID = id.New(domain.UserIDName)
 	var chat domain.Chat
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var taken int64
-		if err := tx.Model(&domain.User{}).Where("LOWER(name) = LOWER(?)", name).Count(&taken).Error; err != nil {
+		if err := tx.Model(&domain.User{}).Where("LOWER(name) = LOWER(?)", user.Name).Count(&taken).Error; err != nil {
 			return err
 		}
 		if taken > 0 {
 			return ErrNameTaken
 		}
 		if err := tx.Create(&user).Error; err != nil {
+			if emailTaken(err) {
+				return ErrEmailTaken
+			}
 			return err
 		}
 		chat = domain.Chat{ID: id.New(domain.ChatIDName), UserID: user.ID}
@@ -622,6 +636,32 @@ func (s *Store) UserByName(ctx context.Context, name string) (domain.User, error
 	var user domain.User
 	err := s.db.WithContext(ctx).Where("LOWER(name) = LOWER(?)", strings.TrimSpace(name)).First(&user).Error
 	return user, err
+}
+
+// UserByEmail finds the user an email is linked to. Users without a link
+// have an empty email, which matches none.
+func (s *Store) UserByEmail(ctx context.Context, email string) (domain.User, error) {
+	var user domain.User
+	if email == "" {
+		return user, gorm.ErrRecordNotFound
+	}
+	err := s.db.WithContext(ctx).Where("email = ?", email).First(&user).Error
+	return user, err
+}
+
+// LinkEmail links an email to a user who has none yet. A user's link is
+// never replaced.
+func (s *Store) LinkEmail(ctx context.Context, userID, email string) error {
+	err := s.db.WithContext(ctx).Model(&domain.User{}).
+		Where("id = ? AND email = ''", userID).Update("email", email).Error
+	if emailTaken(err) {
+		return ErrEmailTaken
+	}
+	return err
+}
+
+func emailTaken(err error) bool {
+	return isUniqueViolation(err) && strings.Contains(err.Error(), "users.email")
 }
 
 // UserChat is the user's chat.

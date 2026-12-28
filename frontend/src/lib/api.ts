@@ -1,7 +1,9 @@
 import { redirect } from '@sveltejs/kit';
 
+export type User = { id: string; name: string; email?: string };
+
 export type Login = {
-	user: { id: string; name: string };
+	user: User;
 	chatId: string;
 };
 
@@ -12,7 +14,7 @@ export type SignupStatus = {
 
 export type ChatDetail = {
 	id: string;
-	user: { id: string; name: string } | null;
+	user: User | null;
 };
 
 export type Message = {

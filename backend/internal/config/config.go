@@ -30,7 +30,19 @@ func (l Listen) Addr() string {
 type Auth struct {
 	// AllowSignup lets anyone sign up with a new name. Otherwise only the
 	// first user can sign up.
-	AllowSignup bool `mapstructure:"allow_signup"`
+	AllowSignup      bool             `mapstructure:"allow_signup"`
+	CloudflareAccess CloudflareAccess `mapstructure:"cloudflare_access"`
+}
+
+// CloudflareAccess signs in requests that come through a Cloudflare Access
+// application as the user with the token's email.
+type CloudflareAccess struct {
+	Enabled bool `mapstructure:"enabled"`
+	// TeamDomain is the Zero Trust team's domain, e.g.
+	// myteam.cloudflareaccess.com.
+	TeamDomain string `mapstructure:"team_domain"`
+	// Audience is the Access application's AUD tag.
+	Audience string `mapstructure:"audience"`
 }
 
 type Database struct {
@@ -144,6 +156,9 @@ func New() *viper.Viper {
 	v.SetDefault("listen.port", 5955)
 
 	v.SetDefault("auth.allow_signup", false)
+	v.SetDefault("auth.cloudflare_access.enabled", false)
+	v.SetDefault("auth.cloudflare_access.team_domain", "")
+	v.SetDefault("auth.cloudflare_access.audience", "")
 
 	v.SetDefault("database.path", "ave.db")
 

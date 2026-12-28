@@ -105,8 +105,15 @@
 		}
 	}
 
+	// Behind Cloudflare Access the browser also signs out there, which would
+	// otherwise sign it straight back in.
 	async function signOut() {
-		await post('/api/logout');
+		const res = await post('/api/logout');
+		if (res.status === 200) {
+			const { logoutUrl }: { logoutUrl: string } = await res.json();
+			location.assign(logoutUrl);
+			return;
+		}
 		await goto('/');
 	}
 
@@ -236,8 +243,11 @@
 									{/if}
 									<DropdownMenu.Separator />
 									{#if data.chat.user}
-										<DropdownMenu.Label class="text-muted-foreground truncate font-normal">
-											Signed in as {data.chat.user.name}
+										<DropdownMenu.Label class="text-muted-foreground font-normal">
+											<div class="truncate">Signed in as {data.chat.user.name}</div>
+											{#if data.chat.user.email}
+												<div class="truncate text-xs">{data.chat.user.email}</div>
+											{/if}
 										</DropdownMenu.Label>
 									{/if}
 									<DropdownMenu.Item onSelect={signOut}>
@@ -271,7 +281,11 @@
 						{/if}
 						{#if data.chat.user}
 							<div class="text-muted-foreground text-xs">
-								{data.chat.user.name} ·
+								{data.chat.user.name}
+								{#if data.chat.user.email}
+									({data.chat.user.email})
+								{/if}
+								·
 								<button type="button" class="hover:text-foreground underline underline-offset-4" onclick={signOut}>
 									Sign out
 								</button>

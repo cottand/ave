@@ -12,10 +12,17 @@
 	let confirm = $state('');
 	let busy = $state(true);
 	let error = $state('');
+	let accessEmail = $state('');
 
 	const mismatch = $derived(mode === 'signup' && confirm !== '' && confirm !== password);
+	// Through Cloudflare Access a new account needs no password: Access signs
+	// it in, and a password only allows signing in without Access.
+	const passwordOptional = $derived(mode === 'signup' && accessEmail !== '');
 	const ready = $derived(
-		name.trim() !== '' && password !== '' && (mode === 'signin' || (confirm === password && !mismatch))
+		name.trim() !== '' &&
+			(mode === 'signin'
+				? password !== ''
+				: (password === '' && passwordOptional) || (password !== '' && confirm === password))
 	);
 
 	async function submit() {
@@ -37,6 +44,7 @@
 		mode = next;
 		error = '';
 		confirm = '';
+		if (next === 'signup' && accessEmail && name === '') name = accessEmail.split('@')[0];
 	}
 
 	// A browser that is still signed in goes straight to its chat. A new
@@ -48,10 +56,11 @@
 			await goto(`/chats/${login.chatId}`, { replaceState: true });
 			return;
 		}
+		accessEmail = (await me.json().catch(() => ({}))).accessEmail ?? '';
 		const res = await fetch('/api/signup');
 		if (res.ok) {
 			signup = await res.json();
-			if (signup.firstUser) mode = 'signup';
+			if (signup.firstUser) switchTo('signup');
 		}
 		busy = false;
 	});
@@ -68,18 +77,33 @@
 		<div class="flex flex-col gap-1">
 			{#if mode === 'signin'}
 				<h1 class="text-lg font-medium">Sign in to ave</h1>
-				<p class="text-muted-foreground text-sm">Use your name and password.</p>
+				<p class="text-muted-foreground text-sm">
+					{#if accessEmail}
+						You're signed in to Cloudflare as {accessEmail}. Sign in once with your ave name and password to link
+						that email to your account.
+					{:else}
+						Use your name and password.
+					{/if}
+				</p>
 			{:else}
 				<h1 class="text-lg font-medium">Create an account</h1>
 				<p class="text-muted-foreground text-sm">
 					{#if signup.firstUser}
 						This is a new ave. The first account is yours; after it, sign-ups close unless the server allows them.
+					{:else if accessEmail}
+						Pick a name. Your account is linked to your Cloudflare email.
 					{:else}
 						Pick a name and a password of at least 8 characters.
 					{/if}
 				</p>
 			{/if}
 		</div>
+		{#if mode === 'signup' && accessEmail}
+			<div class="flex flex-col gap-1">
+				<Input value={accessEmail} aria-label="Email" class="bg-muted/50" readonly tabindex={-1} />
+				<p class="text-muted-foreground text-xs">From Cloudflare Access.</p>
+			</div>
+		{/if}
 		<Input
 			bind:value={name}
 			placeholder="Your name"
@@ -92,13 +116,16 @@
 		<Input
 			bind:value={password}
 			type="password"
-			placeholder="Password"
+			placeholder={passwordOptional ? 'Password (optional)' : 'Password'}
 			aria-label="Password"
 			autocomplete={mode === 'signup' ? 'new-password' : 'current-password'}
 			maxlength={256}
 			disabled={busy}
 		/>
-		{#if mode === 'signup'}
+		{#if passwordOptional}
+			<p class="text-muted-foreground -mt-2 text-xs">Only needed to sign in without Cloudflare.</p>
+		{/if}
+		{#if mode === 'signup' && (!passwordOptional || password !== '')}
 			<Input
 				bind:value={confirm}
 				type="password"

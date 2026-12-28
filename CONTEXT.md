@@ -228,7 +228,18 @@
     cookie for 30 days. The cookie is HttpOnly and `SameSite=Strict`, on `/api`, and Secure behind TLS or
     `X-Forwarded-Proto: https`.
   - `GET /api/me` is the signed-in user and their chat; `POST /api/logout` ends the session.
-  - Every route but `/health`, `/login` and `/logout` needs a session (`requireUser`). Routes under
+  - Cloudflare Access (`auth.cloudflare_access.*`, `internal/auth/access.go`): with it on, a request with a
+    `Cf-Access-Jwt-Assertion` header is signed in by that token instead of a session. go-oidc verifies it against the
+    team's `/cdn-cgi/access/certs` keys, the issuer `https://<team_domain>` and the AUD tag. An invalid token is a 401,
+    even with a session.
+    - The token's lowercased `email` maps to `users.email`. An unlinked email is linked to the browser's session
+      user. Otherwise it is a 401 with `accessEmail`: the login page asks to sign in once, which links it, or offers
+      "Create an account" with the email shown and an optional password while sign-ups are open. Emails only come
+      from verified tokens, never from a form, so nobody can claim someone else's.
+    - A user's link is never replaced, and an email links to one user.
+    - On an Access request, logout also answers `/cdn-cgi/access/logout`, where the page goes, since Cloudflare would
+      otherwise sign the browser straight back in.
+  - Every route but `/health`, `/login` and `/logout` needs a session or an Access token (`requireUser`). Routes under
     `/api/chats/:id` also need the chat to be the caller's (`requireChat`); other users' chats are 404s.
   - `http.CrossOriginProtection` refuses cross-site state-changing requests, so other sites can't act through the
     user's browser.

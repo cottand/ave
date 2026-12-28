@@ -59,6 +59,9 @@ sandbox:
 | `listen.host` | `127.0.0.1` | Address the HTTP server listens on (the image uses `0.0.0.0`). |
 | `listen.port` | `5955` | Port the HTTP server listens on. |
 | `auth.allow_signup` | `false` | Lets anyone sign up with a new name; otherwise only the first user can. |
+| `auth.cloudflare_access.enabled` | `false` | Signs in requests that come through Cloudflare Access by their email, with no login screen. |
+| `auth.cloudflare_access.team_domain` | | Your Zero Trust team domain, e.g. `myteam.cloudflareaccess.com`. |
+| `auth.cloudflare_access.audience` | | The Access application's AUD tag. |
 | `database.path` | `ave.db` | SQLite database file, created on startup. |
 | `agent.default_kind` | first available | Agent kind for chats that haven't picked a model: `claude-cli`, `claude` or `fake`. |
 | `agent.fake.enabled` | `false` | Offers the echo agent, for development without credentials. |
@@ -85,6 +88,8 @@ sandbox:
 | `sandbox.sprites.idle_timeout` | `1m` | Idle time before a Sprite is stopped (it wakes on the next command). |
 | `sandbox.browser.locale` | `en-US` | Language of the agent's browser. |
 | `sandbox.browser.timezone` | | Time zone of the agent's browser, e.g. `Europe/London`; empty keeps the machine's (UTC on Sprites). |
+
+To sign in with Cloudflare Access instead of ave's login screen, see [docs/cloudflare-access.md](docs/cloudflare-access.md).
 
 ave also reads these variables, which have no config key:
 
