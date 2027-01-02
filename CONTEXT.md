@@ -117,6 +117,9 @@
   - A viewer sends `ave.take`/`ave.release` to take control. Only the holder's `input_*` events reach the browser, and
     the browser tool refuses actions while anyone holds control. Control is per chat, in memory, and released when the
     viewer disconnects.
+  - Pasting: the browser's clipboard isn't the user's, so the paste shortcut isn't forwarded as a key. The page's
+    `paste` event sends the text as `input_insert_text` (at most 1 MB, agent-browser's limit; the viewer socket reads
+    up to 4 MiB to fit it JSON-escaped). Copying out of the browser isn't supported yet.
   - The UI panel sits beside the chat (a drawer on phones). It opens when a new browser step appears, and only streams
     while visible, since an open stream keeps the Sprite awake.
 - **Turns** (`internal/turns`): a turn is one agent run. It claims every unanswered user message in the chat, so messages

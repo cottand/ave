@@ -22,6 +22,9 @@ const (
 	// besides whenever the chat changes.
 	browserRetry = 15 * time.Second
 	browserPing  = 30 * time.Second
+	// browserMaxInput fits a paste of agent-browser's largest inserted text,
+	// 1 MiB, once JSON-escaped.
+	browserMaxInput = 4 << 20
 )
 
 // browserStatus is what ave adds to agent-browser's own stream messages.
@@ -52,7 +55,7 @@ func (h *handlers) browserStream(c *gin.Context) {
 		return
 	}
 	defer ws.CloseNow()
-	ws.SetReadLimit(64 << 10)
+	ws.SetReadLimit(browserMaxInput)
 
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()

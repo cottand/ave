@@ -31,6 +31,7 @@ func fakeBrowser(t *testing.T) int {
 			return
 		}
 		defer c.CloseNow()
+		c.SetReadLimit(browserMaxInput)
 		_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"type":"frame","seq":1}`))
 		for {
 			_, msg, err := c.Read(r.Context())
@@ -107,6 +108,19 @@ func TestBrowserStreamControl(t *testing.T) {
 		if strings.HasPrefix(got, "got:") {
 			if got != `got:{"type":"input_mouse","x":2}` {
 				t.Fatalf("unexpected input relayed: %s", got)
+			}
+			break
+		}
+	}
+
+	ws.SetReadLimit(browserMaxInput)
+	paste, _ := json.Marshal(map[string]string{"type": "input_insert_text", "text": strings.Repeat("pasted line\n", 20_000)})
+	write(string(paste))
+	for {
+		got := next()
+		if strings.HasPrefix(got, "got:") {
+			if got != "got:"+string(paste) {
+				t.Fatalf("a large paste should reach the browser whole, got %d bytes", len(got))
 			}
 			break
 		}

@@ -26,6 +26,10 @@
 	let socket: WebSocket | null = null;
 	// The page's size in CSS pixels, which input coordinates are in.
 	let device = { width: 0, height: 0 };
+	let pasteError = $state('');
+
+	// agent-browser inserts at most this much text at once.
+	const maxPasteBytes = 1 << 20;
 
 	$effect(() => {
 		const update = () => (visible = document.visibilityState === 'visible');
@@ -193,11 +197,30 @@
 		return () => el.removeEventListener('wheel', onwheel);
 	});
 
+	// The agent's browser has its own clipboard, so a paste shortcut is left to
+	// this page, whose paste event sends the user's text instead.
+	function isPasteShortcut(e: KeyboardEvent) {
+		return (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'v';
+	}
+
 	function key(eventType: 'keyDown' | 'keyUp', e: KeyboardEvent) {
-		if (!mine) return;
+		if (!mine || isPasteShortcut(e)) return;
 		e.preventDefault();
 		const text = eventType === 'keyDown' ? (e.key === 'Enter' ? '\r' : e.key.length === 1 ? e.key : undefined) : undefined;
 		send({ type: 'input_keyboard', eventType, key: e.key, code: e.code, text, modifiers: modifiers(e) });
+	}
+
+	function onpaste(e: ClipboardEvent) {
+		if (!mine) return;
+		e.preventDefault();
+		const text = e.clipboardData?.getData('text/plain') ?? '';
+		if (!text) return;
+		if (new TextEncoder().encode(text).length > maxPasteBytes) {
+			pasteError = "That's over 1 MB, too much to paste into the browser.";
+			return;
+		}
+		pasteError = '';
+		send({ type: 'input_insert_text', text });
 	}
 </script>
 
@@ -242,6 +265,7 @@
 			{onpointermove}
 			onkeydown={(e) => key('keyDown', e)}
 			onkeyup={(e) => key('keyUp', e)}
+			{onpaste}
 			oncontextmenu={(e) => mine && e.preventDefault()}
 		></canvas>
 		{#if status !== 'live'}
@@ -266,4 +290,7 @@
 			Watching live. Take control to click and type, e.g. to log in.
 		{/if}
 	</p>
+	{#if mine && pasteError}
+		<p class="text-destructive text-xs">{pasteError}</p>
+	{/if}
 </div>
