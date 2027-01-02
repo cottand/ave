@@ -528,11 +528,19 @@ func TranscriptFrom(msgs []store.Message, turnMsgs map[string]string, summary *d
 	return out
 }
 
-// userText is a user message as the model sees it, with when it was sent. A
-// wakeup's message says so, since the user didn't just write it. It depends
-// only on the stored message, so that replayed history stays cacheable.
+// userText is a user message as the model sees it, with when it was sent, in
+// the sender's time zone when known. A wakeup's message says so, since the
+// user didn't just write it. It depends only on the stored message, so that
+// replayed history stays cacheable.
 func userText(m store.Message) string {
-	attrs := []agent.Attr{{Name: "sent_at", Value: m.Timestamp.UTC().Format(time.RFC3339)}}
+	at := m.Timestamp.UTC()
+	var attrs []agent.Attr
+	if loc, err := time.LoadLocation(m.Timezone); m.Timezone != "" && err == nil {
+		attrs = append(attrs, agent.Attr{Name: "sent_at", Value: at.In(loc).Format(time.RFC3339)},
+			agent.Attr{Name: "timezone", Value: m.Timezone})
+	} else {
+		attrs = append(attrs, agent.Attr{Name: "sent_at", Value: at.Format(time.RFC3339)})
+	}
 	if m.WakeupID != "" {
 		attrs = append(attrs, agent.Attr{Name: "source", Value: "wakeup"}, agent.Attr{Name: "wakeup_id", Value: m.WakeupID})
 	}

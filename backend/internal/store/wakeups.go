@@ -141,10 +141,19 @@ func (s *Store) FireWakeup(ctx context.Context, wakeupID string, now time.Time, 
 			if err := tx.First(&chat, "id = ?", w.ChatID).Error; err != nil {
 				return err
 			}
+			// A wakeup is dated in the user's latest time zone: its own is only
+			// the one its cron is in.
+			var last domain.UserMessage
+			err := tx.Where("chat_id = ? AND wakeup_id IS NULL AND timezone != ''", w.ChatID).
+				Order("timestamp DESC").Limit(1).Find(&last).Error
+			if err != nil {
+				return err
+			}
 			m := domain.UserMessage{
 				ID:        id.New(domain.UserMessageIDName),
 				Timestamp: now.UTC(),
 				Text:      w.Prompt,
+				Timezone:  last.Timezone,
 				ChatID:    w.ChatID,
 				UserID:    chat.UserID,
 				Kind:      choice.Kind,

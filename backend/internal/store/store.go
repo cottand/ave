@@ -69,6 +69,9 @@ func (s *Store) GetChat(ctx context.Context, id string) (domain.Chat, error) {
 type Message struct {
 	ID        string
 	Timestamp time.Time
+	// Timezone is the IANA zone a user message was sent from; empty when
+	// unknown.
+	Timezone string
 	Text      string
 	User      *domain.User
 	Bot       *domain.Bot
@@ -101,7 +104,7 @@ func (s *Store) ChatMessages(ctx context.Context, chatID string) ([]Message, err
 
 	msgs := make([]Message, 0, len(userMsgs)+len(botMsgs))
 	for _, m := range userMsgs {
-		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &m.User, TurnID: deref(m.TurnID), WakeupID: deref(m.WakeupID), Choice: domain.Choice{Kind: m.Kind, Model: m.Model, Effort: m.Effort}})
+		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Timezone: m.Timezone, Text: m.Text, User: &m.User, TurnID: deref(m.TurnID), WakeupID: deref(m.WakeupID), Choice: domain.Choice{Kind: m.Kind, Model: m.Model, Effort: m.Effort}})
 	}
 	for _, m := range botMsgs {
 		msgs = append(msgs, Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, Bot: &m.Bot, Citations: m.Citations, Steps: m.Steps, TurnID: m.TurnID, Todo: m.Todo})
@@ -112,11 +115,12 @@ func (s *Store) ChatMessages(ctx context.Context, chatID string) ([]Message, err
 	return msgs, nil
 }
 
-func (s *Store) AddUserMessage(ctx context.Context, chatID string, user domain.User, text string, choice domain.Choice) (Message, error) {
+func (s *Store) AddUserMessage(ctx context.Context, chatID string, user domain.User, text, timezone string, choice domain.Choice) (Message, error) {
 	m := domain.UserMessage{
 		ID:        id.New(domain.UserMessageIDName),
 		Timestamp: time.Now().UTC(),
 		Text:      text,
+		Timezone:  timezone,
 		ChatID:    chatID,
 		UserID:    user.ID,
 		Kind:      choice.Kind,
@@ -132,7 +136,7 @@ func (s *Store) AddUserMessage(ctx context.Context, chatID string, user domain.U
 	if err != nil {
 		return Message{}, err
 	}
-	return Message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text, User: &user, Choice: choice}, nil
+	return Message{ID: m.ID, Timestamp: m.Timestamp, Timezone: m.Timezone, Text: m.Text, User: &user, Choice: choice}, nil
 }
 
 // TurnChoice is the choice of the newest message a turn answers.

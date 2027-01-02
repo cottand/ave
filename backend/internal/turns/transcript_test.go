@@ -133,6 +133,20 @@ func TestTranscriptWrapsUserMessages(t *testing.T) {
 	}
 }
 
+func TestTranscriptDatesMessagesInTheirTimezone(t *testing.T) {
+	user := &domain.User{Name: "user"}
+	at := time.Date(2026, 12, 25, 23, 30, 0, 0, time.UTC)
+	got := Transcript([]store.Message{
+		{Text: "hi", User: user, TurnID: "turn_1", Timestamp: at, Timezone: "Europe/Madrid"},
+		{Text: "unknown zone", User: user, TurnID: "turn_1", Timestamp: at, Timezone: "Mars/Olympus"},
+	}, nil)
+	want := "<ave_msg_zzzz sent_at=\"2026-12-26T00:30:00+01:00\" timezone=\"Europe/Madrid\">\nhi\n</ave_msg_zzzz>\n\n" +
+		"<ave_msg_zzzz sent_at=\"2026-12-25T23:30:00Z\">\nunknown zone\n</ave_msg_zzzz>"
+	if len(got) != 1 || agent.Text(got[0]) != want {
+		t.Fatalf("got %q, want %q", agent.Text(got[0]), want)
+	}
+}
+
 func TestTranscriptMarksWakeups(t *testing.T) {
 	user := &domain.User{Name: "user"}
 	at := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)

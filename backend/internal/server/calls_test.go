@@ -21,7 +21,7 @@ func TestToolOutput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.AddUserMessage(t.Context(), me.ChatID, user, "run it", domain.Choice{}); err != nil {
+	if _, err := st.AddUserMessage(t.Context(), me.ChatID, user, "run it", "", domain.Choice{}); err != nil {
 		t.Fatal(err)
 	}
 	turn, err := st.ClaimTurn(t.Context(), me.ChatID)

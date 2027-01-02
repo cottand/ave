@@ -66,10 +66,13 @@ type UserMessage struct {
 	ID        string    `gorm:"primaryKey;size:64;check:id GLOB 'usermsg_?*'"`
 	Timestamp time.Time `gorm:"not null;index:idx_user_messages_chat_ts,priority:2"`
 	Text      string    `gorm:"type:text;not null"`
-	ChatID    string    `gorm:"size:64;not null;index:idx_user_messages_chat_ts,priority:1"`
-	Chat      Chat
-	UserID    string `gorm:"size:64;not null"`
-	User      User
+	// Timezone is the IANA zone the sender was in, e.g. Europe/Madrid; empty
+	// when unknown.
+	Timezone string `gorm:"size:64;not null"`
+	ChatID   string `gorm:"size:64;not null;index:idx_user_messages_chat_ts,priority:1"`
+	Chat     Chat
+	UserID   string `gorm:"size:64;not null"`
+	User     User
 	// TurnID is the turn answering this message, nil until a turn claims it.
 	TurnID *string `gorm:"size:64;index"`
 	// Kind, Model and Effort are what the user picked when sending.

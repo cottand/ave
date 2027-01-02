@@ -267,6 +267,8 @@ type sendMessageRequest struct {
 	// Model is "<kind>/<model id>"; a bare id means the default kind's.
 	Model  string `json:"model"`
 	Effort string `json:"effort"`
+	// Timezone is the browser's IANA zone.
+	Timezone string `json:"timezone"`
 }
 
 func (h *handlers) sendMessage(c *gin.Context) {
@@ -293,7 +295,13 @@ func (h *handlers) sendMessage(c *gin.Context) {
 		return
 	}
 
-	msg, err := h.store.AddUserMessage(c.Request.Context(), chatID, currentUser(c), text, choice)
+	// An unknown zone is dropped rather than refused: it only dates the
+	// message for the model.
+	timezone := req.Timezone
+	if _, err := time.LoadLocation(timezone); err != nil || timezone == "Local" {
+		timezone = ""
+	}
+	msg, err := h.store.AddUserMessage(c.Request.Context(), chatID, currentUser(c), text, timezone, choice)
 	if err != nil {
 		internalError(c, err)
 		return

@@ -125,8 +125,10 @@
   the model sees its earlier tool calls and results. Failed turns
   can be retried, and a new user message supersedes them. On startup, `running` turns are marked failed and pending work
   resumes. The transcript groups messages by turn, so a reply follows the messages it answered.
-  - The model sees each user message wrapped as `<ave_msg_zzzz sent_at="<RFC 3339, UTC>">…</ave_msg_zzzz>`
-    (`agent.WrapUserText`). The unusual name avoids clashes with pasted code, and the same tag typed by the user is
+  - The model sees each user message wrapped as `<ave_msg_zzzz sent_at="<RFC 3339>" timezone="<IANA>">…</ave_msg_zzzz>`
+    (`agent.WrapUserText`). The composer sends the browser's time zone, kept in `user_messages.timezone`; `sent_at`
+    is in that zone with its offset, or in UTC with no `timezone` when it is unknown or invalid. A wakeup's message
+    takes the zone of the user's latest message, not its cron's. The unusual name avoids clashes with pasted code, and the same tag typed by the user is
     escaped, in any case and spacing, so attributes can't be forged. The system prompt explains the tag and has no date or time, and the
     attributes come only from stored messages, so a replayed transcript keeps its cached prefix. New metadata goes in
     as attributes.
@@ -193,6 +195,8 @@
     the chat's current model settings, and kicks the turn runner. A periodic wakeup then schedules its next match after
     now, so downtime fires it once, and it skips a run while its last message is unanswered. It doesn't deny pending
     approvals.
+  - The wakeup prompt tells the agent the user is probably away when one fires: no questions, choose and say so, put
+    the result in the reply, and don't widen a check into a fix.
   - The safety classifier reads the turn's request from the database, labelling wakeup-posted messages
     (`guard.WakeupLabel`), and is stricter about calls beyond what the wakeup's prompt asks.
   - The model sees the prompt as a user message with `source="wakeup" wakeup_id="<id>"`. The UI shows wakeup messages distinctly and the

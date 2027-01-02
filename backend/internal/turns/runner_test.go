@@ -78,7 +78,7 @@ func (f *fixture) start(t *testing.T) {
 
 func (f *fixture) send(t *testing.T, text string) {
 	t.Helper()
-	if _, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, text, domain.Choice{}); err != nil {
+	if _, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, text, "", domain.Choice{}); err != nil {
 		t.Fatal(err)
 	}
 	f.runner.Kick(f.chat.ID)
@@ -251,7 +251,7 @@ func TestStartRecoversTurns(t *testing.T) {
 
 func TestStartResumesUnansweredMessages(t *testing.T) {
 	f := setup(t, echo)
-	if _, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, "sent before restart", domain.Choice{}); err != nil {
+	if _, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, "sent before restart", "", domain.Choice{}); err != nil {
 		t.Fatal(err)
 	}
 	f.start(t)
@@ -267,7 +267,7 @@ func TestTurnUsesNewestMessagesChoice(t *testing.T) {
 	f := setup(t, echo)
 	ctx := t.Context()
 	for _, c := range []domain.Choice{{Model: "sonnet-5-6", Effort: "low"}, {Model: "opus-5-6", Effort: "high"}} {
-		if _, err := f.st.AddUserMessage(ctx, f.chat.ID, f.user, "msg", c); err != nil {
+		if _, err := f.st.AddUserMessage(ctx, f.chat.ID, f.user, "msg", "", c); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -327,7 +327,7 @@ func TestTurnUsesMessagesAgentKind(t *testing.T) {
 	}
 
 	send := func(kind string) string {
-		if _, err := st.AddUserMessage(ctx, chat.ID, user, "hi", domain.Choice{Kind: kind, Model: "m"}); err != nil {
+		if _, err := st.AddUserMessage(ctx, chat.ID, user, "hi", "", domain.Choice{Kind: kind, Model: "m"}); err != nil {
 			t.Fatal(err)
 		}
 		r.Kick(chat.ID)

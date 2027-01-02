@@ -105,7 +105,8 @@
 			await postJSON<Message>(`/api/chats/${chatId}/messages`, {
 				text: text.trim(),
 				model,
-				effort: effortLevels.length > 0 ? effort : undefined
+				effort: effortLevels.length > 0 ? effort : undefined,
+				timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
 			});
 			text = '';
 			// Sending re-engages following even if the reader had scrolled up.

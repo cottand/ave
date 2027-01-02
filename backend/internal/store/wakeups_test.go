@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -158,5 +159,35 @@ func TestWakeupTimezone(t *testing.T) {
 	}
 	if _, err := st.CreateWakeup(ctx, chat.ID, domain.WakeupPeriodic, "0 9 * * *", "Local", "x", t0); err == nil {
 		t.Fatal("the server's own zone is rejected")
+	}
+}
+
+func TestWakeupIsInTheUsersTimezone(t *testing.T) {
+	ctx := t.Context()
+	st, chat := wakeupStore(t)
+	user, err := st.UserByName(ctx, "nico")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tz := range []string{"America/New_York", "Europe/Madrid"} {
+		m, err := st.AddUserMessage(ctx, chat.ID, user, "hi", tz, domain.Choice{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.db.Model(&domain.UserMessage{}).Where("id = ?", m.ID).Update("turn_id", "turn_1").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, err := st.CreateWakeup(ctx, chat.ID, domain.WakeupOneOffPending, "0 9 * * *", "Asia/Tokyo", "summarise the news", t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fired, err := st.FireWakeup(ctx, w.ID, w.NextRunAt.Add(time.Minute), domain.Choice{}); err != nil || !fired {
+		t.Fatalf("fired = %v, %v", fired, err)
+	}
+	msgs, _ := st.ChatMessages(ctx, chat.ID)
+	i := slices.IndexFunc(msgs, func(m Message) bool { return m.WakeupID == w.ID })
+	if i < 0 || msgs[i].Timezone != "Europe/Madrid" {
+		t.Fatalf("a wakeup takes the user's latest time zone, not its cron's: %+v", msgs)
 	}
 }

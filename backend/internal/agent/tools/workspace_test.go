@@ -141,7 +141,7 @@ func mustMemories(t *testing.T, st *store.Store, ctx context.Context) []domain.U
 func TestChatSearchTool(t *testing.T) {
 	st, chat, _, ctx := workspaceSetup(t)
 	user, _ := st.GetUser(ctx, chat.UserID)
-	msg, err := st.AddUserMessage(ctx, chat.ID, user, "my locker code is 4417", domain.Choice{})
+	msg, err := st.AddUserMessage(ctx, chat.ID, user, "my locker code is 4417", "", domain.Choice{})
 	if err != nil {
 		t.Fatal(err)
 	}

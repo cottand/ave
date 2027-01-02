@@ -148,7 +148,7 @@ func TestDenyWithMessage(t *testing.T) {
 	f.send(t, "run it")
 	f.runner.Wait()
 
-	msg, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, "no, list files instead", domain.Choice{})
+	msg, err := f.st.AddUserMessage(t.Context(), f.chat.ID, f.user, "no, list files instead", "", domain.Choice{})
 	if err != nil {
 		t.Fatal(err)
 	}

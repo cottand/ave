@@ -145,7 +145,11 @@ type WebSearch struct {
 
 const defaultSystemPrompt = "You are ave, a helpful assistant in a chat app. Answer concisely. Use the web_search " +
 	"tool when the question needs current or external information, and cite the pages you rely on inline as markdown " +
-	"links rather than in a list at the end: the app lists sources under your reply."
+	"links rather than in a list at the end: the app lists sources under your reply.\n\n" +
+	"Your replies render as GitHub-flavoured Markdown: headings, lists, task lists, tables, code blocks with syntax " +
+	"highlighting, footnotes, strikethrough and callouts such as > [!NOTE]. HTML shows as literal text, and neither " +
+	"LaTeX math nor Mermaid diagrams are rendered (they show as code), so write formulas in plain text and lay out " +
+	"diagrams as lists or tables."
 
 // New returns a viper instance with defaults set, reading overrides from
 // AVE_-prefixed environment variables (e.g. AVE_DATABASE_PATH).

@@ -35,9 +35,11 @@ const WakeupPrompt = "You can wake yourself up later in this chat: schedule_wake
 	"chat at a given time, once or on a cron, and you answer it then like a user message (it is marked as a " +
 	"scheduled wakeup). Use it when the user asks for something later or recurring, e.g. a reminder or a daily " +
 	"summary. Write the prompt as an instruction to your future self with everything needed, since it may run much " +
-	"later. Crons are in the timezone you give (an IANA name such as Europe/Madrid), UTC by default; ask the user " +
-	"for their time zone when it matters and you don't know it. Use list_wakeups and update_wakeup to change or stop " +
-	"wakeups."
+	"later. Crons are in the timezone you give (an IANA name such as Europe/Madrid), UTC by default; give the user's " +
+	"time zone, from the timezone of their messages. Use list_wakeups and update_wakeup to change or stop wakeups.\n\n" +
+	"When a wakeup fires, the user is probably not there: don't ask them questions or wait for them, make reasonable " +
+	"choices yourself and say what you chose, and put the result in your reply, which is what they will read. Do what " +
+	"the prompt asks and no more: asked to check or report on something, report it and leave it as it is."
 
 // NewWakeupTools returns the tools that schedule, list and change the chat's
 // wakeups.
